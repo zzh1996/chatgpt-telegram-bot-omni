@@ -212,7 +212,10 @@ async fn per_model_thinking_and_output_defaults() {
 
     let p = prep("gemini-nano-banana-2.1", &[], &hi()).await.unwrap();
     let g = &p.body["generationConfig"];
-    assert_eq!(g["maxOutputTokens"], 32_768);
+    // Image models get no maxOutputTokens ("can cause incomplete or failed requests").
+    assert!(g.get("maxOutputTokens").is_none(), "{g}");
+    assert_eq!(p.auto_max_tokens, None);
+    assert!(p.applied.iter().all(|a| a.source != "budget"), "{:?}", p.applied);
     assert_eq!(g["thinkingConfig"], json!({"thinkingLevel": "medium", "includeThoughts": true}));
     assert_eq!(g["responseModalities"], json!(["TEXT", "IMAGE"]));
     // Google's default size (1K, not sent; D79) with a note naming the option.

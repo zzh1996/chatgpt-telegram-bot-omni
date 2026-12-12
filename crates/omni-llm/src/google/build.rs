@@ -5,7 +5,8 @@
 //! Defaults: the highest `thinkingLevel` (Gemini 3/4) or the largest
 //! `thinkingBudget` (2.5) with `includeThoughts` (thought summaries); the
 //! output budget (`maxOutputTokens`: the model's per-request maximum, on
-//! Gemini 4 the long-decode budget); the highest per-part media resolution.
+//! Gemini 4 the long-decode budget; none for the image models, which do not
+//! support it); the highest per-part media resolution.
 //! Not sent: safety settings (every adjustable filter is off by default on
 //! Gemini 2.5 and later: the safety guide, "If the threshold is not set, the
 //! default block threshold is Off"), sampling parameters, `store`.
@@ -173,9 +174,13 @@ pub async fn prepare(
 
     // Output budget: the model's maximum per request; on Gemini 4 the total of all
     // long-decode hops, within the 1M window shared by input and output. Gemini 3
-    // and 2.5 have separate input and output limits.
+    // and 2.5 have separate input and output limits. None for the image models:
+    // they do not support `maxOutputTokens` ("can cause incomplete or failed
+    // requests"; Nano Banana 3 answers 400).
     let prompt = crate::budget::estimate_prompt(input.history, input.known_context);
-    let auto = if spec.unified {
+    let auto = if spec.image_out.is_some() {
+        None
+    } else if spec.unified {
         crate::budget::choose(Some(spec.context), Some(cfg.long_decode_budget), None, prompt)
     } else if spec.known {
         crate::budget::choose(None, Some(spec.max_output), cfg.max_tokens_cap, prompt)
@@ -183,7 +188,7 @@ pub async fn prepare(
         // Unknown limit: the API's default is the model's maximum.
         None
     };
-    let max_tokens = input.max_tokens_override.or(auto);
+    let max_tokens = input.max_tokens_override.filter(|_| spec.image_out.is_none()).or(auto);
     if let Some(n) = max_tokens {
         generation.insert("maxOutputTokens".into(), json!(n));
         applied.push(Applied { source: "budget".into(), patch: json!({"generationConfig": {"maxOutputTokens": n}}) });

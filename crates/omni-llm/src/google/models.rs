@@ -23,6 +23,10 @@
 //! asks for"), no quality and no background option, and `imageConfig` has
 //! only `aspectRatio` and `imageSize` (no person-generation or safety
 //! setting; the adjustable safety filters are off by default since 2.5).
+//! They get no `maxOutputTokens`: the image generation guide says the Nano
+//! Banana models "don't support `generation_config.max_output_tokens`" and
+//! that it "can cause incomplete or failed requests" (2026-12-12; Nano
+//! Banana 3 answers 400 "max_output_tokens is not supported for this model").
 //! **Video generation** is not in this table: Gemini Omni Flash runs on the
 //! Interactions API ([`super::omni`]), and Veo is shut down.
 //!
