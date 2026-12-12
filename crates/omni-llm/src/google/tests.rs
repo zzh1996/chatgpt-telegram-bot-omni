@@ -1815,6 +1815,47 @@ fn prices_by_tier_date_and_modality() {
     assert!(pricing::price("gemini-2.5-flash-image", Tier::Standard, NOW).is_none());
 }
 
+/// Gemini 4 bills implicit cache writes from 2027-01-12 at 1.25x the tier's
+/// input rate; Google reports no written count, so every uncached input token of
+/// a request of 4,096 tokens or more counts as written (an upper bound).
+#[test]
+fn gemini_4_cache_writes_from_2027_01_12() {
+    let before = pricing::JAN_12_2027 - 1;
+    let after = pricing::JAN_12_2027;
+    let write = |model: &str, tier, now| pricing::price(model, tier, now).unwrap().base.cache_write;
+    assert_eq!(write("gemini-4-carbon", Tier::Standard, before), None);
+    assert_eq!(write("gemini-4-carbon", Tier::Standard, after), Some(5.00));
+    assert_eq!(write("gemini-4-carbon", Tier::Flex, after), Some(2.50));
+    assert_eq!(write("gemini-4-carbon", Tier::Priority, after), Some(9.00));
+    assert_eq!(write("gemini-4-neon", Tier::Standard, after), Some(3.75));
+    assert_eq!(write("gemini-4-hydrogen", Tier::Standard, after), Some(1.875));
+    // Not Gemini 3 (nor the image models).
+    assert_eq!(write("gemini-3.8-flash", Tier::Standard, after), None);
+    assert_eq!(write("gemini-nano-banana-2.1", Tier::Standard, after), None);
+
+    // A follow-up: 10,000 input tokens, 7,950 read from the cache.
+    let follow_up = json!({"promptTokenCount": 10_000, "cachedContentTokenCount": 7_950, "candidatesTokenCount": 100});
+    let carbon = |u: &Value, now| pricing::estimate("gemini-4-carbon", u, None, now, false).unwrap();
+    assert!((carbon(&follow_up, before) - (2_050.0 * 4.00 + 7_950.0 * 0.20 + 100.0 * 20.00) / 1e6).abs() < 1e-12);
+    assert!((carbon(&follow_up, after) - (2_050.0 * 5.00 + 7_950.0 * 0.20 + 100.0 * 20.00) / 1e6).abs() < 1e-12);
+    // Under 4,096 input tokens nothing is cached, so nothing is written.
+    let short = json!({"promptTokenCount": 4_095, "candidatesTokenCount": 10});
+    assert!((carbon(&short, after) - (4_095.0 * 4.00 + 10.0 * 20.00) / 1e6).abs() < 1e-12);
+    // Tool-use prompt tokens are input too (and count for the minimum).
+    let tools = json!({"promptTokenCount": 1_000, "toolUsePromptTokenCount": 4_000, "candidatesTokenCount": 10});
+    assert!((carbon(&tools, after) - (5_000.0 * 5.00 + 10.0 * 20.00) / 1e6).abs() < 1e-12);
+    // Free YouTube video tokens stay free.
+    let yt = json!({"promptTokenCount": 6_000, "promptTokensDetails": [
+        {"modality": "TEXT", "tokenCount": 1_000}, {"modality": "VIDEO", "tokenCount": 5_000}]});
+    let c = pricing::estimate("gemini-4-carbon", &yt, None, after, true).unwrap();
+    assert!((c - 1_000.0 * 5.00 / 1e6).abs() < 1e-12, "{c}");
+
+    // The card says so, before and after the date.
+    let card = models::card(&models::spec("gemini-4-carbon"), 393_216);
+    assert!(card.get(crate::card::PRICE, "cache writes").is_some_and(|v| v.starts_with("1.25x the input rate")));
+    assert!(models::card(&models::spec("gemini-3.8-flash"), 393_216).get(crate::card::PRICE, "cache writes").is_none());
+}
+
 // ------------------------------------------------------------------ HTTP path (local fake server)
 
 /// One canned response: status and body pieces; `complete: false` drops the

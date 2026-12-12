@@ -2,10 +2,12 @@
 //!
 //! Prices: <https://aistudio.google.com/docs/pricing>, fetched 2026-11-12
 //! (Gemini 4 Hydrogen and Gemini 2.5 Flash Image from the page as
-//! re-fetched 2026-11-13, Gemini 4 Neon 2026-11-19), paid tier, USD per 1M tokens, by service tier
+//! re-fetched 2026-11-13, Gemini 4 Neon 2026-11-19, the Gemini 4 cache
+//! writes 2026-12-12), paid tier, USD per 1M tokens, by service tier
 //! (Standard / Flex / Priority). Dated changes are applied by the date of the call (UTC):
 //! Gemini 4 doubles on 2026-12-01 (end of the introductory price), 3.8 / 3.6
-//! Flash double on 2027-01-01, and 2.5 Pro / 2.5 Flash are routed to (and
+//! Flash double on 2027-01-01, Gemini 4 bills implicit cache writes from
+//! 2027-01-12 ([`estimate`]), and 2.5 Pro / 2.5 Flash are routed to (and
 //! billed as) 3.8 Flash / 3.5 Flash-Lite from 2026-12-01.
 //!
 //! Formula (docs/research/gemini.md §9, derived, not an official formula):
@@ -37,6 +39,12 @@ use serde_json::Value;
 pub const DEC_1_2026: i64 = 1_796_083_200;
 /// 2027-01-01T00:00:00Z.
 pub const JAN_1_2027: i64 = 1_798_761_600;
+/// 2027-01-12T00:00:00Z.
+pub const JAN_12_2027: i64 = 1_799_712_000;
+
+/// Implicit caching needs a prompt of at least this many tokens on Gemini 3
+/// and 4 (the caching guide).
+const IMPLICIT_CACHE_MIN: u64 = 4_096;
 
 /// USD per 1M tokens.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -47,6 +55,9 @@ pub struct Rates {
     /// Cache reads (implicit caching).
     pub cached: f64,
     pub cached_audio: Option<f64>,
+    /// Implicit cache writes, where billed (Gemini 4 from 2027-01-12: 1.25x the
+    /// input rate).
+    pub cache_write: Option<f64>,
     /// Text and thinking output.
     pub output: f64,
     /// Generated images (image models).
@@ -54,16 +65,32 @@ pub struct Rates {
 }
 
 const fn r(input: f64, cached: f64, output: f64) -> Rates {
-    Rates { input, input_audio: None, cached, cached_audio: None, output, image_output: None }
+    Rates { input, input_audio: None, cached, cached_audio: None, cache_write: None, output, image_output: None }
 }
 
 const fn ra(input: f64, audio: f64, cached: f64, cached_audio: f64, output: f64) -> Rates {
-    Rates { input, input_audio: Some(audio), cached, cached_audio: Some(cached_audio), output, image_output: None }
+    Rates {
+        input,
+        input_audio: Some(audio),
+        cached,
+        cached_audio: Some(cached_audio),
+        cache_write: None,
+        output,
+        image_output: None,
+    }
 }
 
 /// Image models: no context caching (cache reads at the input rate).
 const fn ri(input: f64, output: f64, image: f64) -> Rates {
-    Rates { input, input_audio: None, cached: input, cached_audio: None, output, image_output: Some(image) }
+    Rates {
+        input,
+        input_audio: None,
+        cached: input,
+        cached_audio: None,
+        cache_write: None,
+        output,
+        image_output: Some(image),
+    }
 }
 
 /// Rates for a call, with the >200K-token tier where the model has one.
@@ -124,6 +151,13 @@ pub fn price(model: &str, tier: Tier, now: i64) -> Option<Price> {
     use Tier::*;
     let intro_g4 = now < DEC_1_2026;
     let intro_flash = now < JAN_1_2027;
+    // "Starting January 12, 2027, cache writes on all Gemini 4 models cost 1.25x
+    // your service tier's base input rate" (the caching guide, 2026-12-12; Batch,
+    // which the bot does not use, is left out of the change).
+    let g4 = |rates: Rates| {
+        let cache_write = (now >= JAN_12_2027).then_some(rates.input * 1.25);
+        single(Rates { cache_write, ..rates })
+    };
     let flash_38 = |tier: Tier| {
         single(match (tier, intro_flash) {
             (Standard, true) => r(0.75, 0.075, 3.75),
@@ -143,17 +177,17 @@ pub fn price(model: &str, tier: Tier, now: i64) -> Option<Price> {
     };
     Some(match model {
         // No introductory price; flat across the 1M window, implicit cache reads at 5%.
-        "gemini-4-neon" => single(match tier {
+        "gemini-4-neon" => g4(match tier {
             Standard => r(3.00, 0.15, 15.00),
             Flex => r(1.50, 0.075, 7.50),
             Priority => r(5.40, 0.27, 27.00),
         }),
-        "gemini-4-hydrogen" => single(match tier {
+        "gemini-4-hydrogen" => g4(match tier {
             Standard => r(1.50, 0.075, 7.50),
             Flex => r(0.75, 0.0375, 3.75),
             Priority => r(2.70, 0.135, 13.50),
         }),
-        "gemini-4-carbon" => single(match (tier, intro_g4) {
+        "gemini-4-carbon" => g4(match (tier, intro_g4) {
             (Standard, true) => r(2.00, 0.10, 10.00),
             (Flex, true) => r(1.00, 0.05, 5.00),
             (Priority, true) => r(3.60, 0.18, 18.00),
@@ -281,6 +315,19 @@ fn has_modality(u: &Value, key: &str, m: &str) -> bool {
 /// `free_media`: the VIDEO and AUDIO tokens are free (they all come from
 /// YouTube links, `super::stream::youtube_only`), read from the cache or not.
 /// Grounding fees are not in the estimate: see [`grounding_fees`].
+///
+/// Cache writes (Gemini 4 from 2027-01-12, 1.25x the tier's input rate; reads
+/// stay at 5%): Google reports no count of written tokens (`usageMetadata`
+/// has no field for them, and the caching guide only says "eligible context
+/// is written to the cache", 2026-12-12). The estimate takes every input
+/// token not read from the cache as written when the request has at least
+/// 4,096 input tokens (implicit caching's minimum; below it nothing is
+/// cached): Gemini 4 caches "the full previous request" for the next turn.
+/// The guide also says that "every request recomputes at least a trailing
+/// 2,050-token window at standard input rates"; if Google bills that window
+/// at 1.0x rather than as written, the estimate is high by a quarter of the
+/// input price of 2,050 tokens per request (Carbon: about $0.002). Without
+/// a count from Google it errs on the high side, as spend limits need.
 pub fn estimate(model: &str, usage: &Value, requested: Option<Tier>, now: i64, free_media: bool) -> Option<f64> {
     let served = usage.get("serviceTier").and_then(Value::as_str).and_then(Tier::parse);
     let tier = served.or(requested).unwrap_or(Tier::Standard);
@@ -314,9 +361,12 @@ pub fn estimate(model: &str, usage: &Value, requested: Option<Tier>, now: i64, f
         let rest = candidates.saturating_sub(image_out);
         if has_modality(usage, "candidatesTokensDetails", "TEXT") { text.max(rest) } else { rest }
     };
+    // The uncached input as written to the cache, where writes are billed.
+    let written = rates.cache_write.filter(|_| all_input >= IMPLICIT_CACHE_MIN).map_or(1.0, |w| w / rates.input);
     let f = |n: u64| n as f64;
-    let input = f(uncached - audio_uncached) * rates.input
-        + f(audio_uncached) * rates.input_audio.unwrap_or(rates.input)
+    let input = (f(uncached - audio_uncached) * rates.input
+        + f(audio_uncached) * rates.input_audio.unwrap_or(rates.input))
+        * written
         + f(cached - audio_cached) * rates.cached
         + f(audio_cached) * rates.cached_audio.unwrap_or(rates.cached);
     let output = f(text_out + thoughts) * rates.output + f(image_out) * rates.image_output.unwrap_or(rates.output);

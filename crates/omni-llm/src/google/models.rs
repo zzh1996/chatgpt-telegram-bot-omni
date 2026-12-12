@@ -443,6 +443,9 @@ pub fn card(s: &ModelSpec, budget: u64) -> crate::card::ModelCard {
         if let Some(a) = r.cached_audio {
             parts.push(format!("cached audio {}", usd(a)));
         }
+        if let Some(w) = r.cache_write {
+            parts.push(format!("cache writes {}", usd(w)));
+        }
         parts.push(format!("output {}", usd(r.output)));
         if let Some(img) = r.image_output {
             parts.push(format!("images {}", usd(img)));
@@ -460,13 +463,24 @@ pub fn card(s: &ModelSpec, budget: u64) -> crate::card::ModelCard {
         if let Some(o) = p.over_200k {
             c.row(PRICE, format!("{} over 200K input tokens", tier.name()), rates(&o));
         }
-        for change in [pricing::DEC_1_2026, pricing::JAN_1_2027] {
+        for change in [pricing::DEC_1_2026, pricing::JAN_1_2027, pricing::JAN_12_2027] {
             if change > now
                 && let Some(later) = pricing::price(s.id, tier, change).filter(|l| *l != p)
             {
                 c.row(PRICE, format!("{} from {}", tier.name(), card::utc(change)), rates(&later.base));
             }
         }
+    }
+    // Gemini 4 bills implicit cache writes from 2027-01-12 (pricing::estimate).
+    let writes = pricing::price(s.id, Tier::Standard, now.max(pricing::JAN_12_2027))
+        .is_some_and(|p| p.base.cache_write.is_some());
+    if writes {
+        c.row(
+            PRICE,
+            "cache writes",
+            "1.25x the input rate from 2027-01-12; Google reports no count, so the estimate takes all uncached \
+             input of prompts of 4,096 tokens or more as written",
+        );
     }
     match grounding {
         Some(Grounding::PerQuery(q)) if s.tools.contains(&Tool::Search) => {
