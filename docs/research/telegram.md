@@ -3,6 +3,7 @@
 Context: Rust bot on grammers (TL layer 233), logged in as a bot account, streaming LLM output into busy groups
 (many concurrent users, threaded by reply chains). Everything below was checked against live docs/sources on
 2026-11-11. **UNVERIFIED** marks anything not stated by an official source (inference, community lore, or untested).
+Section 10 updates this snapshot on 2026-12-12 (layers 234–237, Bot API 10.5).
 
 ## 0. Sources and documentation status
 
@@ -57,6 +58,10 @@ Legend (used inline):
 | 2026-08-24 | 230 (08-25) | 10.3 | rich buttons, `is_compact` tables, expandable quotes, document blocks, `can_stop`, `MessageGenerationStopped` [B-BTN] |
 | 2026-10-12 | 232 | | `quote_rich` in `inputReplyToMessage`/`messageReplyHeader` |
 | 2026-10-23 / 11-09 | 233 | 10.4 | HTML widgets (`inputMediaWidget`...), rich-message quotes, ephemeral callback replies in any chat, private-topic links |
+| 2026-11-10 | 234 (`5d2c992`) | | `bots.setBotSettings`, collapsible `pageBlockBlockquoteBlocks`, `messages.inviteUsersToBot`, topics in `updates.difference` (§10) |
+| 2026-11-17 | 236 (`c6174a2`; Desktop: 235) | | bot profile widgets, channel feed (§10) |
+| 2026-11-22 | | 10.5 | `setMySettings` (privacy mode), `BotFullInfo.active_usernames`, block-based expandable quotations, callback buttons in rich messages, `t.me/botinvite` (§10) |
+| 2026-12-04 / 12-07 | 237 (Desktop only) | | SIM binding, feed settings (§10) |
 
 Constructor IDs that changed after the documented layer 225, as of 233 [TL]: `inputReplyToMessage#75c1ad70` (adds `quote_rich:flags.8`),
 `messageReplyHeader#ddb5ab75` (adds `quote_rich:flags.14`), `message#7600b9d3` (adds `rich_message:flags2.13`),
@@ -138,7 +143,7 @@ The Bot API `InputRichBlock*` list [BAPI#inputrichblock] maps to telegram_api as
 | MathematicalExpression | `pageBlockMath source` |
 | List (unordered / ordered) | `pageBlockList items:Vector<pageListItemBlocks(checkbox,checked,blocks)>` / `pageBlockOrderedList reversed start type items:Vector<pageListOrderedItemBlocks(num,blocks,value,type)>` |
 | BlockQuotation(blocks, credit) | `pageBlockBlockquoteBlocks blocks caption` (L3590); text-only quote: `pageBlockBlockquote collapsed=false text caption` |
-| ExpandableBlockQuotation (10.3) | `pageBlockBlockquote collapsed=true text caption` (L2070) |
+| ExpandableBlockQuotation (10.3) | `pageBlockBlockquote collapsed=true text caption` (L2070); since 10.5 / layer 234 it holds blocks: `pageBlockBlockquoteBlocks collapsed` (§10) |
 | PullQuotation | `pageBlockPullquote text caption` |
 | Collage / Slideshow | `pageBlockCollage` / `pageBlockSlideshow items caption:pageCaption(text,credit)` |
 | Table | `pageBlockTable bordered striped compact title rows:Vector<pageTableRow(cells:Vector<pageTableCell>)>` |
@@ -215,7 +220,8 @@ The Bot API `InputRichBlock*` list [BAPI#inputrichblock] maps to telegram_api as
     `inlineButtonTypeCopy copy_text` (1–256 chars), `inlineButtonTypeDisabled`, user-profile.
   - Styles: `richButtonStyle bg_primary/bg_danger/bg_success/link`; "link" is callback-only
     [BAPI#richmessagebutton]. Callback presses arrive as callback queries (Bot API). On MTProto that is presumably
-    `updateBotCallbackQuery`: **UNVERIFIED** for in-text buttons.
+    `updateBotCallbackQuery`: **UNVERIFIED** for in-text buttons. (Bot API 10.5 documents them as ordinary callback
+    queries; see §10.2.)
 
 ### 1.5 Replies, quotes, previews, notifications, search, forward, copy
 - **Replying** to a rich message is normal (`inputReplyToMessage`).
@@ -748,3 +754,159 @@ source. TDLib passes it through unparsed [TD:RichMessage.cpp#L283-L300], so pars
 8. Whether `noautolink` suppresses mention notifications.
 9. File-reference lifetime.
 10. Whether MTProto bot updates are retained by time or only by message-box size.
+
+---
+
+## 10. Update 2026-12-12: layers 234–237, Bot API 10.5
+
+Checked on 2026-12-12. core.telegram.org's MTProto docs still stop at **layer 225** (schema, layers and constructor
+pages); `/method/bots.setBotSettings` and `/api/usernames` return "The page has not been saved"; errors.json is still
+at layer 227. Sources, besides [CHG] and the Bot API docs:
+- [TD234] https://github.com/tdlib/td/commit/5d2c992b045c ("Update layer to 234", 2026-11-10) ·
+  [TD236] https://github.com/tdlib/td/commit/c6174a257e20 ("Update layer to 236", 2026-11-17) ·
+  [TDSET] https://github.com/tdlib/td/commit/cd71152c108a3f68c45b1c95a97c967729fee978 ("Add td_api::setBotSettings",
+  2026-11-20)
+- [TL236] https://github.com/tdlib/td/blob/cd71152c108a3f68c45b1c95a97c967729fee978/td/generate/scheme/telegram_api.tl
+  · [TDAPI236] https://github.com/tdlib/td/blob/cd71152c108a3f68c45b1c95a97c967729fee978/td/generate/scheme/td_api.tl
+  · [TD236:file#Ln] = https://github.com/tdlib/td/blob/cd71152c108a3f68c45b1c95a97c967729fee978/td/telegram/file#Ln
+- [DESK] https://github.com/telegramdesktop/tdesktop/commits/dev/Telegram/SourceFiles/mtproto/scheme/api.tl
+- [GRM] https://codeberg.org/Lonami/grammers/commits/branch/master/grammers-tl-types/tl/api.tl ·
+  https://crates.io/crates/grammers-tl-types
+- [TBA5] https://github.com/tdlib/telegram-bot-api/blob/d94d4fb96a00377d068ba2e306e0ce782250d0f5/telegram-bot-api/Client.cpp
+- [BAPI-104] the Bot API docs at 10.4, archived 2026-11-19:
+  https://web.archive.org/web/20261119065221/https://core.telegram.org/bots/api
+
+### 10.1 Layers 234–237
+
+| Layer | TDLib [TD234] [TD236] | Telegram Desktop [DESK] | grammers [GRM] |
+|---|---|---|---|
+| 234 | `5d2c992`, 2026-11-10 | `cfcbbde`, written 11-02, merged 11-22 | master `02367f9`, 2026-11-24, **unreleased** |
+| 235 | skipped | `38dc2f5`, written 11-17, merged 12-03 | – |
+| 236 | `c6174a2`, 2026-11-17 (still master on 12-12) | `69d6e8c`, written 11-27, merged 12-03 | – |
+| 237 | – | `0828b3c`, written 12-04, merged 12-07 | – |
+
+grammers' latest release is still 0.12.0 (2026-11-08, layer 233). Its master's 234 is Desktop's early 234 snapshot,
+which lacks `bots.setBotSettings`: TDLib's 234 has it, Desktop only from 235. Upgrading grammers to its 234 does not
+bring the method; 235+ does. Constructors changed, by what matters to this bot:
+- **234** (from TDLib's schema diff 233 → 234):
+  - `bots.setBotSettings#7cc0c0ca` (§10.3).
+  - `pageBlockBlockquoteBlocks#2613f896 flags:# collapsed:flags.0?true blocks:Vector<PageBlock> caption:RichText`
+    (was `#e6e47c4`, no flags) [TL236 L1023]: a collapsible quotation of blocks, the MTProto side of 10.5's
+    expandable quotations. `pageBlockBlockquote#66d1670b collapsed text caption` (text only) is unchanged.
+  - The owner's bot invites (§10.2): `messages.inviteUsersToBot#1db7effb bot:InputUser users:Vector<InputUser> = Bool`
+    [TL236 L2936], `messageActionBotInvite#e509b17b inviter_id:long` [TL236 L249], `peerSettings` +
+    `bot_inviter_id:flags.19?long bot_owner_id:flags.20?long`.
+  - Update plumbing: `updates.difference#b78fca40`, `updates.differenceSlice#7c52f53`,
+    `updates.channelDifference#d29de13d` and `updates.channelDifferenceTooLong#15b37781` gained
+    `topics:Vector<ForumTopic>` (behind new flags); `updateChannelTooLong#f4e4e5a` gained `last_msg_id`/`last_msg_date`;
+    `messages.dialogs*`/`peerDialogs` gained `topics`; `messages.getForumTopics#c68c219a` gained `closed` and
+    `icon_emoji_id` parameters. Catch-up reads the `updates.*` ones: an upgraded grammers must parse them.
+  - Also: AI compose styles in drafts (`inputAiComposeStyle`, `aicompose.setChatStyle`, `draftMessage.ai_style`),
+    `messages.getTranscriptionModels`, on-chain gift sales and offers (`payments.*Onchain*`).
+- **235 + 236** (Desktop 235 and 236 together are TDLib's 236): bot profile widgets (`botProfileWidget`,
+  `userFull.bot_profile_widget` → `userFull#12c774ad`, `bots.editProfileWidgetData`, `bots.editProfileWidgetChatData`,
+  `bots.getProfileWidgetPublicData`, `bots.getProfileWidgetQueryAnswer`, `updateBotProfileWidget*`), a channel news
+  feed (`feed.*`, `channels.joinChannel` + `for_news`, `channels.editChannelNews`, `updateReadFeed`), spam marks
+  (`dialog.spam`, `peerSettings.spam`, `messages.reportNotSpam`), `messages.getVoipModels`,
+  `messages.sponsoredMessages` + `first_after_posts`, wallet staking (236). Nothing this bot sends or reads.
+- **237** (Desktop only): SIM binding (`account.*SimBind*`, `updateSimBindState`, `authorization.sim_bind_primary`)
+  and feed settings (`feed.getSettings`, `feedSettings`, …). Nothing for bots.
+
+### 10.2 Bot API 10.5 (2026-11-22)
+
+- **`setMySettings`**: "Use this method to change the settings of the bot. Settings that aren't specified remain
+  unchanged." Inline mode (`supports_inline_queries`, `inline_query_placeholder`, `needs_inline_query_location`,
+  `inline_feedback_share_denominator`), `can_join_groups`, **`can_read_all_group_messages`** ("Pass True to disable
+  privacy mode"), `can_connect_to_business`, `can_manage_bots`, `supports_guest_queries`,
+  `supports_join_request_queries`, topics in private chats (`has_topics_enabled`, `allows_users_to_create_topics`,
+  `has_topic_sidebar`), `can_communicate_with_bots`, `callback_query_mode` [BAPI#setmysettings]. MTProto: §10.3.
+- `getMe` returns the new **`BotFullInfo`** (split from `User`): `active_usernames` ("If non-empty, the list of all
+  active usernames of the bot"), `can_read_all_group_messages` ("True, if privacy mode is disabled"),
+  `inline_query_placeholder`, `needs_inline_query_location`, `has_topic_sidebar`… [BAPI#botfullinfo]. In MTProto all
+  of it was already in the bot's own `user` at 233 (`bot_chat_history`, `bot_nochats`, `usernames`,
+  `bot_inline_placeholder`, `bot_inline_geo`, `bot_forum_sidebar`, …).
+- **Callback buttons in rich messages are ordinary callback queries**: `CallbackQuery` now covers "a callback button in
+  an inline keyboard or in a rich message", and `answerCallbackQuery` answers queries "sent from inline keyboards or
+  rich messages" [BAPI#callbackquery]; the 10.4 docs said inline keyboards only [BAPI-104]. Layers 233–237 have no
+  other bot callback update than `updateBotCallbackQuery`, `updateInlineBotCallbackQuery`,
+  `updateBusinessBotCallbackQuery` and `updateEphemeralBotCallbackQuery`, so a press presumably arrives as
+  `updateBotCallbackQuery` with the rich message's `msg_id` (**UNVERIFIED** live).
+- `callback_query_mode` `auto` / `inline`: presses on buttons of messages the bot cannot access come with
+  `inline_message_id` instead of `message` (`default`: always `message`, possibly an `InaccessibleMessage`). MTProto
+  `callback_mode` `""` / `"auto"` / `"inline"`; presumably as `updateInlineBotCallbackQuery` (**UNVERIFIED**).
+- **Bot invites**: "bot owners [can] invite up to 10 users at once to private chats with the bot by pressing the link
+  https://t.me/botinvite/<bot_username>. The bot can send messages to the invited users"; `WriteAccessAllowed.inviter`
+  marks such chats [BAPI#writeaccessallowed]. MTProto (234): `messages.inviteUsersToBot` on the owner's side (TDLib
+  `inviteUsersToBot`: 1–10 users), the service message `messageActionBotInvite inviter_id`,
+  `peerSettings.bot_inviter_id/bot_owner_id`. For this bot such a private chat is like any other: it needs `/allow`.
+- **Expandable block quotations hold blocks**: `RichBlockExpandableBlockQuotation` and
+  `InputRichBlockExpandableBlockQuotation` replaced `text` with `blocks` (Array of RichBlock), plus `credit`
+  [BAPI#richblockexpandableblockquotation]. MTProto: `pageBlockBlockquoteBlocks.collapsed` (234). What a layer-233
+  connection receives for such a quotation in an incoming rich message (presumably `pageBlockBlockquoteBlocks` without
+  the flag) is **UNVERIFIED**; `tg/richin.rs` turns either into a Markdown quote.
+- **Extra usernames** (Bot API 10.4, 2026-11-09): "Allowed users with a Telegram Premium subscription to assign
+  secondary usernames ending with “agent”, “ai”, “app”, “game”, or “gay” to up to 2 owned bots". That is one secondary
+  username per bot (TDLib `addBotSecondaryUsername`: only if "the bot has no secondary username"; an owner may have at
+  most `secondary_bot_username_count_max` such bots, else `OWNER_USERNAMES_LIMIT_EXCEEDED` [TDAPI236 L16905]), next to
+  the main username and any collectible (Fragment) ones. MTProto: `user.usernames` lists
+  `username#b4073647 flags:# editable active deletable expired username` [TL236 L1695]. When a user has several, TDLib
+  expects `user.username` to be empty and all of them, the main (`editable`) one included, in `usernames`; it counts
+  the `active` ones as active [TD236:Usernames.cpp#L17]. `deletable` marks the secondary username; `expired` presumably
+  one whose owner's Premium lapsed (**UNVERIFIED**).
+
+### 10.3 `bots.setBotSettings` (MTProto side of `setMySettings`)
+
+```tl
+bots.setBotSettings#7cc0c0ca flags:# bot:flags.0?InputUser inline_mode:flags.1?Bool inline_placeholder:flags.2?string inline_geo:flags.3?Bool inline_feedback:flags.4?int nochats:flags.5?Bool chat_history:flags.6?Bool business:flags.7?Bool can_manage_bots:flags.8?Bool guestchat:flags.9?Bool guard:flags.10?Bool forum_view:flags.11?Bool forum_can_manage_topics:flags.12?Bool forum_sidebar:flags.13?Bool bot_to_bot_communication_mode:flags.14?Bool callback_mode:flags.15?string = User;
+```
+
+- The same line in TDLib's 234 and 236 [TL236 L3083] and Desktop's 235–237; the id is the CRC-32 of the line
+  (checked).
+- Mapping, from the Bot API server [TBA5 L14532] through TDLib [TD236:BotInfoManager.cpp#L958]:
+  - `can_read_all_group_messages` → **`chat_history`** (true = privacy mode off).
+  - `can_join_groups` → `nochats`, inverted.
+  - `supports_join_request_queries` → `guard`; `supports_guest_queries` → `guestchat`.
+  - `has_topics_enabled` → `forum_view`; `allows_users_to_create_topics` → `forum_can_manage_topics`;
+    `has_topic_sidebar` → `forum_sidebar`.
+  - `can_communicate_with_bots` → `bot_to_bot_communication_mode`.
+  - `callback_query_mode` `default` / `auto` / `inline` → `callback_mode` `""` / `"auto"` / `"inline"`.
+  - `inline_feedback_share_denominator` → `inline_feedback`, passed through (TDLib calls it per mille, 0–1000).
+- Only the flagged settings change. A bot changing itself leaves `bot` out: for a bot TDLib's `get_bot_input_user`
+  returns null for its own id [TD236:BotInfoManager.cpp#L629]; the owner (a user) passes the bot.
+- The answer is the bot's `user` (`user#b1b8cc83`, the same constructor at 233–237); TDLib stores it.
+- Privacy mode: "the bot will need to be re-added to the group for this change to take effect", and "bot admins always
+  receive all messages" [FEAT#privacy-mode]. A non-admin bot in privacy mode never sees a `$` prefix in a group.
+- Errors that a server rejecting it could give (errors.json, layer 227): `INPUT_METHOD_INVALID`, `METHOD_INVALID`,
+  `INPUT_CONSTRUCTOR_INVALID`, `BOT_METHOD_INVALID` ("cannot be used by bots"). None did on 2026-12-12 (§10.4).
+
+### 10.4 What we did (2026-12-12), and what waits for layer 234+
+
+- `crates/omni-bot/src/tg/tl_extra.rs` writes `bots.setBotSettings` by hand (grammers' `RemoteCall` and
+  `Serializable` are public), with the field names grammers generates; tests check the id against the definition and
+  the bytes (privacy mode off: `ca c0 c0 7c 40 00 00 00 b5 75 72 99`).
+- At startup each bot reads its own user. With privacy mode on (`bot_chat_history` unset) it sends
+  `chat_history: true` and nothing else, once per start (never in a loop), then reads its user again and logs the
+  result. **Live, 2026-12-12 (test bot, grammers 0.12, layer 233):** Telegram accepts the layer-234 method on a
+  connection initialized with layer 233, and the answer decodes. Sending `chat_history: false` turned privacy mode on
+  (the bot's user, read again right after, had `bot_chat_history` unset) and the startup path's `chat_history: true`
+  turned it off again (read again: set); both took effect at once. If a later server rejects it, the log says so and
+  @BotFather's `/setprivacy` is the way.
+- /ping tells admins `⚠️ privacy mode on: …` while it is on (reading the bot's user again first).
+- `/cmd@name` is for this bot under any of its active usernames (main, collectible, secondary), kept with the bot's
+  own user: read at startup, by an admin's /ping, and when Telegram sends `updateUser` / `updateUserName` about the
+  bot (whether it does for a bot itself: **UNVERIFIED**).
+- When grammers is upgraded:
+  - to 234 (its master now): `tg/rich.rs` (`block()`, `RBlock::Quote` → `PageBlockBlockquoteBlocks { blocks,
+    caption }`) must set the new `collapsed` field (false). `RBlock::CollapsedQuote` (text only, `pageBlockBlockquote
+    collapsed`) can then become a collapsed `pageBlockBlockquoteBlocks` holding blocks. `tg/richin.rs` can read
+    `collapsed` on incoming quotations. The `updates.difference*` constructors change (above).
+  - to 235+: `tl::functions::bots::SetBotSettings` replaces `tl_extra::SetBotSettings` (same fields).
+
+### 10.5 To test live on the test bot
+
+1. With privacy mode on in @BotFather (`/setprivacy` → Enable): start the bot, read the log (`bots.setBotSettings
+   failed` with the RPC error, or `turned privacy mode off`), check @BotFather's setting and an admin's /ping.
+2. If accepted: in a group the bot joins afterwards (not as admin), `$` prefixes reach it; in a group it was in
+   before, they do not until it is removed and re-added.
+3. Give the bot a second username, then `/ping@second_name` in a group; check whether `updateUser` /
+   `updateUserName` arrive for the bot itself (log line "the bot's usernames changed" without a restart or /ping).
