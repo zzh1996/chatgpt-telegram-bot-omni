@@ -146,6 +146,7 @@ impl RouteCaps for OrCaps<'_> {
             Tool::Maps => false,
             // OpenRouter replaces OpenAI's image_generation tool with its own (D28).
             Tool::Image => false,
+            Tool::XSearch => false,
         }
     }
 

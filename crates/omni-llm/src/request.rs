@@ -33,6 +33,10 @@ pub enum Tool {
     /// The provider's own image generation tool in a chat (`i`; OpenAI and
     /// xAI `image_generation`).
     Image,
+    /// Search of posts and profiles on X (`x`; xAI's `x_search`, owner
+    /// 2026-12-12). Its own option, not part of `s`: xAI bills it per post and
+    /// profile fetched, so it runs only when asked for.
+    XSearch,
 }
 
 impl Tool {
@@ -43,6 +47,7 @@ impl Tool {
             Tool::Fetch => 'u',
             Tool::Maps => 'm',
             Tool::Image => 'i',
+            Tool::XSearch => 'x',
         }
     }
     pub fn describe(self) -> &'static str {
@@ -52,6 +57,7 @@ impl Tool {
             Tool::Fetch => "URL fetching",
             Tool::Maps => "Google Maps",
             Tool::Image => "image generation",
+            Tool::XSearch => "X search",
         }
     }
 }
@@ -117,12 +123,13 @@ pub fn parse(tokens: &[OptionToken]) -> Result<Requested, String> {
             OptionToken::Flag(f) => {
                 for c in f.chars() {
                     match c {
-                        's' | 'c' | 'u' | 'm' | 'i' => {
+                        's' | 'c' | 'u' | 'm' | 'i' | 'x' => {
                             let tool = match c {
                                 's' => Tool::Search,
                                 'c' => Tool::Code,
                                 'u' => Tool::Fetch,
                                 'm' => Tool::Maps,
+                                'x' => Tool::XSearch,
                                 _ => Tool::Image,
                             };
                             if !r.tools.contains(&tool) {
@@ -242,6 +249,8 @@ pub mod official {
             (_, Tool::Maps) => false,
             ("openai" | "x-ai", Tool::Image) => true, // image_generation (Responses)
             (_, Tool::Image) => false,
+            ("x-ai", Tool::XSearch) => true, // x_search
+            (_, Tool::XSearch) => false,
             ("openai", Tool::Search | Tool::Code) => true,
             ("openai", Tool::Fetch) => false,
             ("anthropic", _) => true, // web_search, code_execution, web_fetch
@@ -621,7 +630,9 @@ mod tests {
         assert_eq!(r.image_size.as_deref(), Some("4K"));
         assert_eq!(r.aspect_ratio.as_deref(), Some("16:9"));
         assert_eq!(r.effort.as_deref(), Some("low"));
-        assert!(parse(&[OptionToken::Flag("x".into())]).is_err());
+        // x: X search, a tool of its own beside web search (owner, 2026-12-12).
+        assert_eq!(parse(&[OptionToken::Flag("sx".into())]).unwrap().tools, vec![Tool::Search, Tool::XSearch]);
+        assert!(parse(&[OptionToken::Flag("z".into())]).is_err());
         assert!(parse(&[kv("temperature", "1")]).is_err());
         assert!(parse(&[OptionToken::Json(serde_json::json!({"a": 1}))]).is_err());
         assert!(parse(&[kv("ar", "16:9"), kv("ar", "9:16")]).is_err(), "conflicting ratios");
@@ -800,5 +811,12 @@ mod tests {
         assert!(validate("openai/gpt-6.1-sol", &v, &caps).is_err());
         let t = Requested { tier: Some("priority".into()), ..Default::default() };
         assert!(validate("openai/gpt-6.1-sol", &t, &caps).unwrap_err().contains("tiers: flex"));
+        // X search: xAI's own tool; every other vendor has none.
+        let x = Requested { tools: vec![Tool::XSearch], ..Default::default() };
+        let e = validate("x-ai/grok-4.7", &x, &caps).unwrap_err();
+        assert_eq!(e, "OpenRouter does not support X search (`+x`) for `x-ai/grok-4.7` — the official API has it");
+        for m in ["openai/gpt-6.1-sol", "anthropic/claude-opus-5.5", "google/gemini-4-carbon", "meta/llama-5"] {
+            assert_eq!(validate(m, &x, &caps).unwrap_err(), format!("`{m}` has no X search (`+x`)"));
+        }
     }
 }

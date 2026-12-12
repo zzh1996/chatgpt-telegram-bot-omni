@@ -222,6 +222,7 @@ const TOPICS: &[Topic] = &[
 | Option | What it does |
 |---|---|
 | `s` | web search (the platform's own tool) |
+| `x` | search posts and profiles on X (the platform's own tool) |
 | `c` | code execution (the platform's own tool), in a new environment for each answer |
 | `u` | read the web pages your message links to |
 | `m` | maps; your latest Telegram location is your position |
@@ -255,6 +256,7 @@ const TOPICS: &[Topic] = &[
 | 选项 | 作用 |
 |---|---|
 | `s` | 网页搜索（平台自己的工具） |
+| `x` | 搜索 X 上的帖子和用户（平台自己的工具） |
 | `c` | 代码执行（平台自己的工具），每个回答都在新的环境里运行 |
 | `u` | 读取你的消息里链接的网页 |
 | `m` | 地图；你最近发的 Telegram 位置就是你所在的位置 |

@@ -219,6 +219,19 @@ impl<'a> Fields<'a> {
     }
 }
 
+/// Arguments written as a JSON string (xAI's X search calls, custom and
+/// function tools), read as the object they are.
+pub fn json_object(s: &str) -> Option<Map<String, Value>> {
+    let s = s.trim();
+    if !s.starts_with('{') {
+        return None;
+    }
+    match serde_json::from_str(s).ok()? {
+        Value::Object(o) => Some(o),
+        _ => None,
+    }
+}
+
 fn strings(v: &Value) -> Vec<String> {
     match v {
         Value::String(s) if !s.trim().is_empty() => vec![s.clone()],
@@ -240,6 +253,7 @@ fn input(t: &ToolCall, v: &Value) -> Vec<RBlock> {
         Value::String(s) if t.name.ends_with("_generation") => {
             vec![RBlock::Quote { blocks: vec![text(s)] }]
         }
+        Value::String(s) if let Some(o) = json_object(s) => input_object(t, &o),
         Value::String(s) => vec![text(s)],
         Value::Object(o) => input_object(t, o),
         other => vec![json_block(other)],
@@ -1051,6 +1065,18 @@ mod tests {
         // Known fields readable, the unknown one kept as JSON.
         let mixed = call("web_search", json!({"query": "q", "max_results": 5}), Value::Null);
         assert_eq!(shown(&blocks(&mixed)), "🔎 q\nmax_results: 5\n");
+        // Arguments as a JSON string (xAI's X search: a `custom_tool_call` without output) read as
+        // the object; any other string as it is.
+        let x = call(
+            "x_keyword_search",
+            json!(r#"{"query":"from:SpaceX Starship","limit":10,"mode":"Latest"}"#),
+            Value::Null,
+        );
+        assert_eq!(shown(&blocks(&x)), "🔎 from:SpaceX Starship\nlimit: 10 · mode: Latest\n");
+        let thread = call("x_thread_fetch", json!(r#"{"post_id": "1867"}"#), Value::Null);
+        assert_eq!(shown(&blocks(&thread)), "post_id: 1867\n");
+        let plain = call("custom", json!("{not json"), Value::Null);
+        assert_eq!(shown(&blocks(&plain)), "{not json\n");
     }
 
     #[test]

@@ -48,7 +48,7 @@ Naming: xAI's docs now say "SpaceXSI (xAI)" [XLLM]. OpenRouter labels the provid
 | `grok-4.20-0309-reasoning` (aliases `grok-4.20`, `grok-4.20-reasoning`, …) | 1M | 1.25 · 0.20 · 2.50 | yes (no effort list) | [XMP] |
 | `grok-4.20-0309-non-reasoning` | 1M | same | **no** | separate slug [XMP] |
 | `grok-4.20-multi-agent-0309` (`grok-4.20-multi-agent`) | 1M | same | `reasoning.effort` sets **agent count**: low/medium → 4, high/xhigh → 16 | No client/custom tools, no Chat Completions, no `max_tokens` [XMA] |
-| `grok-build-0.1` (aliases `grok-code-fast-1`, …) | 256k | 1.00 · 0.20 · 2.00 | yes | No batch [XMP] |
+| `grok-build-0.1` (aliases `grok-code-fast-1`, …) | 256k | 1.00 · 0.20 · 2.00 | yes | No batch [XMP]. **Gone since 2026-11-19** (§A11) |
 
 * Retired on 2026-05-15 (grok-4-1-fast-*, grok-4-fast-*, grok-4-0709, grok-3). They redirect to `grok-4.3` with effort `low` (reasoning models) or `none` (non-reasoning models), billed at 4.3 prices [XRET].
 * Long-context pricing: once the prompt reaches 200k tokens, **all** tokens in the request bill at the higher rate [XPR].
@@ -175,6 +175,22 @@ The error body schema for text endpoints is **not documented** (**UNVERIFIED**),
 * Deferred images: `deferred:true`, then poll `GET /v1/images/{id}` (`pending`/`done`/`failed`), retained 24 h, URL output only [XIG]. Videos are always async [XVID].
 * Responses: `background` is unsupported [XOAS]. A stored (`store:true`) response can be fetched by id for 30 days [XGT]. Whether a stream interrupted by a client disconnect keeps running server-side and becomes retrievable is **UNVERIFIED**. **No stream-resume** (`starting_after`/sequence replay) is documented.
 * Batch API for 24-hour jobs [XPR].
+
+## A11. Changes and live results, 2026-12-12
+
+Pages fetched again on 2026-12-12: [XRN], [XPR], [XXS], [XTUD], [XSS], [XCIT], [XM], the model pages of grok-4.5, grok-4.3 and grok-imagine-image, [XRS] and [XOAS]. The live checks were the owner's.
+
+* **`grok-build-0.1` is gone.** "`grok-build-0.1` reached end of life on November 19, 2026 and is no longer served on the API" [XRN], and `/v1/models` no longer lists it. The bot's table drops it with its `grok-code-fast-1` ids (no prefix of `config/omni.example.toml` used them). `grok-build-latest` stays: the grok-4.5 model page lists it as an alias of `grok-4.5`.
+* **Imagine 1.0 charges for input images.** An edit with `grok-imagine-image` and one input image was billed **$0.022**, a plain generation $0.02. So 1.0 charges $0.02 per output image plus **$0.002 per input image**. Its model page shows only "Output: $0.02 per image". The bot's estimate and its `/model` card now include the input fee, as for 2.0 ($0.01 per input image).
+* **X search as `+x`** (owner, 2026-12-12). On the direct API the option sends `{"type":"x_search"}` without parameters: every handle and date, with image and video understanding off (xAI's defaults). It is independent of `+s`: `+sx` sends both tools, and `+s` alone never searches X.
+  * The model calls four functions: `x_keyword_search`, `x_semantic_search`, `x_user_search`, `x_thread_fetch`. Each call is a `custom_tool_call` output item named after the function, with its input (a JSON string) [XXS][XTUD]. The Responses API returns **no output** for these calls, and no `include` value adds one: "X Search and attachment search calls appear as `custom_tool_call` items with the tool's name and input, but not its output" [XSS]. The OpenAPI text also names an `x_search_call` type for server-side calls [XOAS]. The bot shows both kinds: a `custom_tool_call` with its function and arguments, any other `*_call` by its name.
+  * Posts cited in the answer arrive as inline `url_citation` annotations, like web pages. The `citations` list of all sources is a Chat Completions field only [XOAS].
+  * Pricing since 2026-09-21: "X Search is billed per item fetched rather than per call". That is $5 / 1k posts and $10 / 1k profiles, with **no per-call fee** [XPR]. The usage reports `x_search_calls` (a count only), `x_posts_fetched` and `x_users_fetched`. Both counts accumulate over every call of the request without de-duplication, and they include parent and quoted posts and every post of a fetched thread [XXS]. xAI reports the billed cost (`cost_in_usd_ticks`), and the bot's fallback estimate counts posts and profiles.
+  * **Live** (the same day): the streamed `custom_tool_call` items carry both an `id` (`ctc_…`) and a `call_id` (`xs_call-…-0`), with `name` `x_user_search` or `x_keyword_search` and `input` a JSON string (e.g. `{"query":"from:rustlang","limit":"1","mode":"Latest"}`). The input also streams as `response.custom_tool_call_input.delta` and `.done` events; the bot ignores them, since the finished item carries the whole input. The usage reported `x_search_calls` 2 and `x_posts_fetched` 1, and the cited post came as a `url_citation`.
+  * **UNVERIFIED**: whether a later stateless request accepts such items replayed without their output.
+* **Live: grok-4.3 reasoning efforts** are `none`, `low`, `medium`, `high` and `xhigh`, with `low` as the default, as its model page says. `xhigh` works. The reasoning guide's table still lists only `none`/`low` (default)/`medium` for 4.3 [XRS]. The bot's table was already right.
+* **Live: image input** accepted WebP and a 22.5 MiB PNG. The models page now says "Maximum image size: 25 MiB per image" and "JPEG, PNG, WebP, and ICO" [XM], which replaces the 20 MiB, JPEG/PNG limit of §A6.
+* **Live: `web_search` `user_location` is accepted.** The OpenAPI says a request with it "will be rejected" [XOAS]. Whether it changes the results was not verified. The bot does not send it.
 
 ---
 

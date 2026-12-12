@@ -638,7 +638,7 @@ impl OpenAi {
                     tools.push(plan.tool);
                     continue;
                 }
-                Tool::Fetch | Tool::Maps => {
+                Tool::Fetch | Tool::Maps | Tool::XSearch => {
                     return Err(LlmError::request(format!("`{model}` has no {} (`+{}`)", t.describe(), t.letter())));
                 }
             };
@@ -1403,7 +1403,8 @@ mod tests {
         assert!(err("gpt-6-sol", &[kv("budget", "1000")]).await.contains("no reasoning token budget"));
         assert!(err("gpt-6-sol", &[kv("size", "4K")]).await.contains("no image size/aspect options"));
         assert_eq!(err("gpt-6-sol", &[kv("p", "azure")]).await, "`p=` (provider choice) does not apply to OpenAI");
-        assert!(err("gpt-6-sol", &[flag("x")]).await.contains("unknown option"));
+        assert!(err("gpt-6-sol", &[flag("z")]).await.contains("unknown option"));
+        assert_eq!(err("gpt-6-sol", &[flag("x")]).await, "`gpt-6-sol` has no X search (`+x`)");
     }
 
     #[tokio::test]

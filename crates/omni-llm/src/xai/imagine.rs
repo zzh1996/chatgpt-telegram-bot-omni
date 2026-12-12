@@ -139,7 +139,10 @@ impl VideoSpec {
 
 /// xAI's image models, 2026-11-13: pricing page ($0.04 / $0.02 per image),
 /// migration note and model page (2.0: $0.04 / $0.06 per 1K / 2K image at
-/// low, $0.06 / $0.08 at medium, plus $0.01 per input image on edits).
+/// low, $0.06 / $0.08 at medium, plus $0.01 per input image on edits). 1.0
+/// also charges $0.002 per input image of an edit, which its model page (only
+/// "$0.02 per image") does not say: an edit with one input image was billed
+/// $0.022, a generation $0.02 (2026-12-12).
 pub const IMAGE_MODELS: &[ImageSpec] = &[
     ImageSpec {
         id: "grok-imagine-image-2.0",
@@ -155,7 +158,7 @@ pub const IMAGE_MODELS: &[ImageSpec] = &[
         quality: false,
         per_image: (0.02, 0.02),
         per_image_medium: 0.0,
-        per_input_image: 0.0,
+        per_input_image: 0.002,
     },
 ];
 
@@ -1238,6 +1241,24 @@ mod tests {
         assert_eq!((u.cost_usd, u.cost_source), (Some(0.08), CostSource::Estimated));
         let p2 = prep("grok-imagine-image-2.0", &[kv("q", "medium"), kv("size", "2K")]).await.unwrap();
         assert!((image_estimate(&p2, 1).unwrap() - 0.08).abs() < 1e-12, "2k at medium");
+    }
+
+    /// Imagine 1.0: $0.02 per image and $0.002 per input image of an edit (billed
+    /// $0.022 for an edit with one input image, $0.02 for a generation, 2026-12-12).
+    #[tokio::test]
+    async fn imagine_1_0_edits_cost_more_per_input_image() {
+        let p = prep("grok-imagine-image", &[]).await.unwrap();
+        assert!((image_estimate(&p, 1).unwrap() - 0.02).abs() < 1e-12);
+        let (img, b1) = photo("image/png", b"\x89PNG-own");
+        let p =
+            prep_with("grok-imagine-image", &[], &[user(vec![Part::text("pencil sketch"), img])], &MemBlobs(vec![b1]))
+                .await
+                .unwrap();
+        assert!(p.body.get("image").is_some());
+        assert!((image_estimate(&p, 1).unwrap() - 0.022).abs() < 1e-12);
+        let c = image_card(image_spec("grok-imagine-image").unwrap());
+        assert_eq!(c.get(crate::card::PRICE, "1K image"), Some("$0.02"));
+        assert_eq!(c.get(crate::card::PRICE, "edits"), Some("$0.002 per input image"));
     }
 
     #[tokio::test]

@@ -302,8 +302,10 @@ async fn options_outside_the_api_are_rejected() {
     assert!(e.contains("has no verbosity"), "{e}");
     let e = prep_err("gemini-3.8-flash", &[kv("p", "google-vertex")], &hi()).await;
     assert_eq!(e, "`p=` (provider choice) does not apply to Gemini API");
-    let e = prep_err("gemini-3.8-flash", &[flag("x")], &hi()).await;
+    let e = prep_err("gemini-3.8-flash", &[flag("z")], &hi()).await;
     assert!(e.contains("unknown option"), "{e}");
+    let e = prep_err("gemini-3.8-flash", &[flag("x")], &hi()).await;
+    assert_eq!(e, "`gemini-3.8-flash` has no X search (`+x`)");
     let e = prep_err("gemini-3.8-flash", &[OptionToken::Json(json!({"temperature": 1}))], &hi()).await;
     assert!(e.contains("JSON options are not supported"), "{e}");
     // A resource name is not a model id of the table.

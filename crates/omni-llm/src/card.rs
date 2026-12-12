@@ -96,7 +96,7 @@ impl ModelCard {
         if caps.verbosity() {
             self.row(OUTPUT, "v=", "low, medium, high (text verbosity)");
         }
-        let tools: Vec<String> = [Tool::Search, Tool::Code, Tool::Fetch, Tool::Maps, Tool::Image]
+        let tools: Vec<String> = [Tool::Search, Tool::XSearch, Tool::Code, Tool::Fetch, Tool::Maps, Tool::Image]
             .into_iter()
             .filter(|t| caps.tool(*t))
             .map(|t| format!("+{} {}", t.letter(), t.describe()))

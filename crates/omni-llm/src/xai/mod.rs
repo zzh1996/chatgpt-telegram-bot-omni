@@ -23,15 +23,21 @@
 //!   `max_output_tokens` counts visible output only and defaults to 128,000
 //!   (no output limit is documented): it is sent up to the context window.
 //!   Images at `detail: "high"`.
-//! - `+s` → `web_search` (+ `include: web_search_call.action.sources`), `+c`
-//!   → `code_interpreter` (+ `include: code_interpreter_call.outputs`), `+i`
-//!   → `image_generation` (docs.x.ai "Image Generation Tool": Grok Imagine
-//!   images inside the conversation, generated or edited; the tool takes no
-//!   size, ratio or quality — Grok picks the ratio, asked for in the prompt —
-//!   and streams no previews; its `image_generation_call` items carry the
-//!   image and the prompt Grok wrote, and replay in later turns, so a reply
-//!   edits in context). xAI's `x_search` is not in the option vocabulary;
-//!   there is no URL fetching.
+//! - `+s` → `web_search` (+ `include: web_search_call.action.sources`), `+x`
+//!   → `x_search` (docs.x.ai "X Search", 2026-12-12: posts and profiles on X,
+//!   its own option because xAI bills it per post and profile fetched; sent
+//!   without filters, so every handle and date, and image and video
+//!   understanding off, xAI's defaults; its calls are `custom_tool_call`
+//!   items with the function and its input but no output, which no `include`
+//!   adds, and the posts it cites come as `url_citation` annotations like web
+//!   pages), `+c` → `code_interpreter` (+ `include:
+//!   code_interpreter_call.outputs`), `+i` → `image_generation` (docs.x.ai
+//!   "Image Generation Tool": Grok Imagine images inside the conversation,
+//!   generated or edited; the tool takes no size, ratio or quality — Grok
+//!   picks the ratio, asked for in the prompt — and streams no previews; its
+//!   `image_generation_call` items carry the image and the prompt Grok wrote,
+//!   and replay in later turns, so a reply edits in context). There is no URL
+//!   fetching.
 //!   `tier=priority` / `tier=fast` (the same, 2× price) → `service_tier`.
 //! - Bare Grok Imagine ids (`grok-imagine-image…`, `grok-imagine-video…`) go
 //!   to the Imagine image and video APIs instead ([`imagine`]).
@@ -99,6 +105,9 @@ const fn price(input: f64, cached: f64, output: f64) -> Price {
 /// pages (limits, efforts, prices), the reasoning guide (grok-4.5 treats
 /// `xhigh` as `high`, so it is not offered). `grok-4.20-multi-agent` is left
 /// out: its effort sets the number of agents and it takes no output limit.
+/// `grok-build-0.1` (and its `grok-code-fast-1` ids) reached its end of life
+/// on 2026-11-19 (release notes) and is gone from `/v1/models` (2026-12-12);
+/// `grok-build-latest` names grok-4.5 (its model page).
 pub const MODELS: &[ModelSpec] = &[
     ModelSpec {
         id: "grok-4.7",
@@ -154,15 +163,6 @@ pub const MODELS: &[ModelSpec] = &[
         reasoning: false,
         price: price(1.25, 0.2, 2.5),
     },
-    ModelSpec {
-        id: "grok-build-0.1",
-        aliases: &["grok-code-fast-1", "grok-code-fast", "grok-code-fast-1-0825"],
-        context: 256_000,
-        efforts: None,
-        effort: None,
-        reasoning: true,
-        price: price(1.0, 0.2, 2.0),
-    },
 ];
 
 /// The table entry of `model` (its id or an alias).
@@ -181,7 +181,7 @@ impl RouteCaps for Caps {
         NAME
     }
     fn tool(&self, tool: Tool) -> bool {
-        matches!(tool, Tool::Search | Tool::Code | Tool::Image)
+        matches!(tool, Tool::Search | Tool::XSearch | Tool::Code | Tool::Image)
     }
     fn efforts(&self) -> Option<Vec<String>> {
         let levels = match self.0 {
@@ -196,7 +196,7 @@ impl RouteCaps for Caps {
     fn default_effort(&self) -> Option<String> {
         self.0.and_then(|s| s.effort).map(str::to_string)
     }
-    /// grok-4.20 (reasoning) and grok-build reason without an effort parameter.
+    /// grok-4.20 (reasoning) reasons without an effort parameter.
     fn fixed_reasoning(&self) -> bool {
         self.0.is_some_and(|s| s.reasoning && s.efforts.is_none())
     }
@@ -312,6 +312,8 @@ impl Xai {
         for &t in &req.tools {
             let (tool, inc) = match t {
                 Tool::Search => (json!({"type": "web_search"}), Some("web_search_call.action.sources")),
+                // No `include`: X search calls come without their output whatever is asked.
+                Tool::XSearch => (json!({"type": "x_search"}), None),
                 Tool::Code => (json!({"type": "code_interpreter"}), Some("code_interpreter_call.outputs")),
                 // The image comes in the `image_generation_call` item itself.
                 Tool::Image => (json!({"type": "image_generation"}), None),
@@ -467,6 +469,7 @@ fn card(s: &'static ModelSpec) -> crate::card::ModelCard {
     c.row(PRICE, format!("prompts of {}+ tokens", card::n(LONG_CONTEXT_FROM)), "every token ×2");
     c.row(PRICE, "tier=priority / fast", "×2");
     c.row(PRICE, "+s / +c tool calls", format!("{} per call", usd(TOOL_CALL)));
+    c.row(PRICE, "+x", format!("{} per post and {} per profile fetched", usd(X_POST), usd(X_PROFILE)));
     c.row(PRICE, "+i", format!("from {} per image (Imagine rates; xAI reports the billed cost)", usd(IMAGE_TOOL_CALL)));
     if !s.aliases.is_empty() {
         c.row(NOTES, "also called", s.aliases.join(", "));
@@ -480,6 +483,12 @@ fn card(s: &'static ModelSpec) -> crate::card::ModelCard {
 const LONG_CONTEXT_FROM: u64 = 200_000;
 /// web_search, code_interpreter, attachment_search: $5 / 1k calls.
 const TOOL_CALL: f64 = 0.005;
+/// x_search, billed per item fetched since 2026-09-21 and not per call
+/// (docs.x.ai pricing and "X Search", 2026-12-12): $5 / 1k posts (the
+/// `x_posts_fetched` of the usage, parents, quotes and whole threads
+/// included), $10 / 1k profiles (`x_users_fetched`).
+const X_POST: f64 = 0.005;
+const X_PROFILE: f64 = 0.01;
 /// image_generation: "Imagine API rates" — grok-imagine-image-2.0's lowest
 /// tier ($0.04 per image) as the estimate (a lower bound; xAI reports the
 /// billed cost anyway).
@@ -500,8 +509,8 @@ pub fn estimate_cost(model: &str, response: &Value, u: &Usage) -> Option<f64> {
     };
     let tools = (n("web_search_calls") + n("code_interpreter_calls") + n("document_search_calls")) * TOOL_CALL
         + n("file_search_calls") * 0.0025
-        + n("x_posts_fetched") * 0.005
-        + n("x_users_fetched") * 0.01
+        + n("x_posts_fetched") * X_POST
+        + n("x_users_fetched") * X_PROFILE
         + n("image_generation_calls") * IMAGE_TOOL_CALL;
     Some(tokens + tools)
 }
@@ -619,7 +628,11 @@ mod tests {
             assert_eq!(model_spec(official).map(|s| s.id), Some(official), "{or}");
         }
         assert_eq!(model_spec("grok-4.20").unwrap().id, "grok-4.20-0309-reasoning");
-        assert_eq!(model_spec("grok-code-fast-1").unwrap().id, "grok-build-0.1");
+        assert_eq!(model_spec("grok-build-latest").unwrap().id, "grok-4.5");
+        // Gone from the API (2026-11-19): grok-build-0.1 and its grok-code-fast ids.
+        for gone in ["grok-build-0.1", "grok-code-fast-1", "grok-code-fast", "grok-code-fast-1-0825"] {
+            assert!(model_spec(gone).is_none(), "{gone}");
+        }
         assert!(model_spec("grok-4.20-multi-agent").is_none());
     }
 
@@ -752,7 +765,101 @@ mod tests {
             "x_posts_fetched": 0, "x_users_fetched": 0, "file_search_calls": 0, "mcp_calls": 0, "document_search_calls": 0, "image_generation_calls": 0}});
         let c = estimate_cost("grok-4.7", &std, &usage(0, 0, raw)).unwrap();
         assert!((c - 0.015).abs() < 1e-9, "{c}");
+        // X search: per post and profile fetched, nothing per call (the usage block of docs.x.ai "X Search").
+        let raw = json!({"server_side_tool_usage_details": {"web_search_calls": 0, "x_search_calls": 2, "x_posts_fetched": 44,
+            "x_users_fetched": 3, "code_interpreter_calls": 0, "file_search_calls": 0, "mcp_calls": 0, "document_search_calls": 0}});
+        let c = estimate_cost("grok-4.7", &std, &usage(0, 0, raw)).unwrap();
+        assert!((c - (44.0 * 0.005 + 3.0 * 0.01)).abs() < 1e-9, "{c}");
         assert!(estimate_cost("grok-5", &std, &usage(1, 1, Value::Null)).is_none());
+    }
+
+    /// `+x`: xAI's X search, apart from web search (owner, 2026-12-12).
+    #[tokio::test]
+    async fn x_search_is_an_option_of_its_own() {
+        // No `include` for it: xAI returns no output for X search calls.
+        let p = prep("grok-4.7", &[flag("x")]).await;
+        assert_eq!(p.body["tools"], json!([{"type": "x_search"}]));
+        assert_eq!(p.body["include"], json!(["reasoning.encrypted_content"]));
+        assert_eq!(p.settings, vec!["effort high", "X search"]);
+        assert!(p.applied.iter().any(|a| a.source == "option" && a.patch == json!({"tools": [{"type": "x_search"}]})));
+        // +sx: both; +s alone never searches X.
+        let p = prep("grok-4.3", &[flag("sx")]).await;
+        assert_eq!(p.body["tools"], json!([{"type": "web_search"}, {"type": "x_search"}]));
+        assert_eq!(p.body["include"], json!(["reasoning.encrypted_content", "web_search_call.action.sources"]));
+        assert_eq!(p.settings, vec!["effort low", "web search", "X search"]);
+        assert_eq!(prep("grok-4.7", &[flag("s")]).await.body["tools"], json!([{"type": "web_search"}]));
+        // The card: the option and its price per item fetched.
+        let c = card(model_spec("grok-4.7").unwrap());
+        assert_eq!(
+            c.get(crate::card::TOOLS, "built-in tools"),
+            Some("+s web search, +x X search, +c code execution, +i image generation")
+        );
+        assert_eq!(c.get(crate::card::PRICE, "+x"), Some("$0.005 per post and $0.01 per profile fetched"));
+    }
+
+    /// X search calls stream as `custom_tool_call` items named after the function, with
+    /// their arguments and no output; the X posts cited are sources like web pages
+    /// (shapes from docs.x.ai "X Search" and "Streaming and sync"; no stream recorded yet).
+    #[tokio::test]
+    async fn x_search_calls_and_cited_posts() {
+        let p = prep("grok-4.7", &[flag("x")]).await;
+        // The shapes of the live check (2026-12-12): an `id` and an `xs_call-…` `call_id`, the
+        // input as a JSON string, streamed in `custom_tool_call_input` events first.
+        let input = r#"{"query":"from:SpaceX Starship","limit":"10","mode":"Latest"}"#;
+        let call = json!({"type": "custom_tool_call", "id": "ctc_1", "call_id": "xs_call-1-0", "name": "x_keyword_search",
+            "input": input, "status": "completed"});
+        let message = json!({"type": "message", "id": "msg_1", "role": "assistant", "status": "completed",
+            "content": [{"type": "output_text", "text": "Flight 12 is set.[[1]](https://x.com/SpaceX/status/1)", "logprobs": [],
+                "annotations": [{"type": "url_citation", "url": "https://x.com/SpaceX/status/1", "start_index": 17, "end_index": 54, "title": "1"}]}]});
+        let events = [
+            json!({"type": "response.created", "response": {"id": "r-x", "model": "grok-4.7", "status": "in_progress", "output": []}}),
+            json!({"type": "response.output_item.added", "output_index": 0, "item": {"type": "custom_tool_call", "id": "ctc_1",
+                "call_id": "xs_call-1-0", "name": "x_keyword_search", "input": "", "status": "in_progress"}}),
+            json!({"type": "response.custom_tool_call_input.delta", "output_index": 0, "item_id": "ctc_1", "delta": &input[..20]}),
+            json!({"type": "response.custom_tool_call_input.delta", "output_index": 0, "item_id": "ctc_1", "delta": &input[20..]}),
+            json!({"type": "response.custom_tool_call_input.done", "output_index": 0, "item_id": "ctc_1", "input": input}),
+            json!({"type": "response.output_item.done", "output_index": 0, "item": call}),
+            json!({"type": "response.output_text.delta", "output_index": 1, "item_id": "msg_1", "content_index": 0,
+                "delta": "Flight 12 is set.[[1]](https://x.com/SpaceX/status/1)"}),
+            json!({"type": "response.output_text.annotation.added", "output_index": 1, "item_id": "msg_1", "content_index": 0,
+                "annotation": {"type": "url_citation", "url": "https://x.com/SpaceX/status/1", "start_index": 17, "end_index": 54, "title": "1"}}),
+            json!({"type": "response.completed", "response": {"id": "r-x", "status": "completed", "output": [call, message],
+                "usage": {"input_tokens": 3000, "output_tokens": 40, "total_tokens": 3040, "cost_in_usd_ticks": 1_200_000_000,
+                    "server_side_tool_usage_details": {"web_search_calls": 0, "x_search_calls": 1, "x_posts_fetched": 19, "x_users_fetched": 0}}}}),
+        ];
+        let chunks: Vec<String> = events.iter().map(|e| format!("data: {e}\n\n")).collect();
+        let (base, _) = serve(200, "text/event-stream", "", chunks).await;
+        let x = Xai::new(cfg(&base)).unwrap();
+        let p = Prepared { url: x.cfg.url("/responses"), ..p };
+        let mut evs = Vec::new();
+        let mut sink = |e: StreamEvent| evs.push(e);
+        let (r, _) = x.stream(&p, &mut sink, &crate::NullObserver, &CancellationToken::new()).await;
+        let native = r.unwrap();
+        let usage =
+            evs.iter().find_map(|e| if let StreamEvent::Usage(u) = e { Some(u.clone()) } else { None }).unwrap();
+        assert_eq!((usage.cost_usd, usage.cost_source), (Some(0.12), CostSource::Reported));
+        let mut acc = crate::Accumulator::new();
+        evs.into_iter().for_each(|e| acc.apply(e));
+        let parts = acc.parts();
+        // One call (the input events add nothing), then the answer.
+        assert_eq!(parts.len(), 2, "{parts:?}");
+        let Part::ToolCall(t) = &parts[0] else { panic!("{parts:?}") };
+        assert_eq!((t.name.as_str(), t.status.as_deref()), ("x_keyword_search", Some("completed")));
+        assert_eq!(t.input, Some(json!(input)));
+        assert_eq!(t.output, None);
+        let Part::Text { citations, .. } = &parts[1] else { panic!("{parts:?}") };
+        assert_eq!(citations[0].url.as_deref(), Some("https://x.com/SpaceX/status/1"));
+        // Replayed verbatim on the next turn, like the other server tool calls.
+        let mut turn = acc.turn();
+        turn.native = Some(omni_core::content::NativeOutput {
+            dialect: DIALECT.into(),
+            model: "grok-4.7".into(),
+            payload: native,
+            context_tokens: None,
+        });
+        let history = vec![Turn::user_text("Starship?"), turn, Turn::user_text("and the date?")];
+        let next = prep_with(&xai(), "grok-4.7", &[flag("x")], &history, &MemBlobs(vec![])).await;
+        assert_eq!(next.body["input"][1], call);
     }
 
     #[test]

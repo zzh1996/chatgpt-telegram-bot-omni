@@ -316,6 +316,8 @@ fn tool_detail(t: &ToolCall) -> Option<String> {
             (!l.is_empty()).then(|| l.join("; "))
         };
         match v {
+            // Arguments as a JSON string (xAI's X search): what the object holds.
+            Value::String(s) if let Some(o) = crate::toolview::json_object(s) => find(&Value::Object(o), depth + 1),
             Value::String(s) => text(&Value::String(s.clone())),
             Value::Object(o) if depth < 3 => {
                 // Web search actions that are not searches (OpenAI, xAI).
@@ -1510,6 +1512,9 @@ mod tests {
         );
         let bare = ToolCall { name: "x_search".into(), ..Default::default() };
         assert_eq!(tools_title(&[&bare]), "🔧 x_search");
+        // xAI's X search: the arguments as a JSON string.
+        let x = call("x_keyword_search", serde_json::json!(r#"{"query":"Starship","limit":10}"#), "completed");
+        assert_eq!(tools_title(&[&x]), "🔧 x_keyword_search: Starship");
         let long = call("web_search", serde_json::json!({"query": "word ".repeat(40)}), "completed");
         assert!(tools_title(&[&long]).chars().count() <= 120);
     }
