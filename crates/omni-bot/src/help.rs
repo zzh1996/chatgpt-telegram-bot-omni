@@ -580,7 +580,7 @@ Limits apply to admins too. In a group with several of these bots, `/deny` witho
         title: "🛠️ Admin commands",
         commands: &["allow", "deny", "ban", "unban", "acl", "quota", "alias", "unalias", "credits"],
         who: Who::AdminInPrivate,
-        body: r#"In private chat, admin commands act on every chat of this bot. A group's id is negative; a private chat's id is the person's user id (/ping shows both).
+        body: r#"In private chat, admin commands act on every chat of this bot. A group's id is negative; a private chat's id is the person's user id (/ping shows both). While my privacy mode is on (I would not see prefixes in groups where I am not an admin), an admin's /ping says so.
 
 **Access**
 - `/allow chat_id` — allow a chat; `/deny chat_id` — remove it.
@@ -608,7 +608,7 @@ Limits apply to admins too. In a group with several of these bots, `/deny` witho
 **Balances**
 - /credits — the OpenRouter key's limit and spending, and the balances of platforms that report one."#,
         title_zh: "🛠️ 管理命令",
-        body_zh: r#"私聊里的管理命令作用于这个 bot 的所有聊天。群的 id 是负数；私聊的 id 就是对方的 user id（/ping 都会显示）。
+        body_zh: r#"私聊里的管理命令作用于这个 bot 的所有聊天。群的 id 是负数；私聊的 id 就是对方的 user id（/ping 都会显示）。bot 的 privacy mode 开着时（不是管理员的群里看不到前缀），管理员发 /ping 会提示。
 
 **权限**
 - `/allow chat_id` — 允许一个聊天；`/deny chat_id` — 撤销。

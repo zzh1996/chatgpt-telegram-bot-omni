@@ -266,7 +266,7 @@ effort max · web search · in 1,234 (cached 1,000) · out 567 (reasoning 400) �
 | `/quota` | 这个群或私聊的全部限额和余额：整个群或私聊的、成员默认的、每个单独设了的人；`/quota chat`、`/quota <user_id>`（或回复某人的消息发 `/quota`）只看一条；`/quota members` 是成员的默认限额和每个成员的余额（在这里用过 bot 的人和有余额、有单独限额的人，余额最少的在前，标明用的是默认限额还是自己的；没用过的人都是满的）。谁都能看，只有管理员能修改（见下文"限额"） |
 | `/prefix` / `/prefix 名字` | 这个群或私聊的前缀列表 / 查看一个（创建见上文"群或私聊自己的前缀"） |
 | `/unprefix 名字` | 删除这里的一个前缀（创建者或管理员） |
-| `/ping` | 这里的 chat id、你的 user id（和 @用户名）、这里是否被允许、你在这里是否被封、你是不是管理员、bot 名、运行时间，以及构建所用的 git commit（`build efa8fdd`；构建时有未提交的改动则是 `efa8fdd-dirty`，读不到时是 `unknown`），用来确认正在运行的版本 |
+| `/ping` | 这里的 chat id、你的 user id（和 @用户名）、这里是否被允许、你在这里是否被封、你是不是管理员、bot 名、运行时间，以及构建所用的 git commit（`build efa8fdd`；构建时有未提交的改动则是 `efa8fdd-dirty`，读不到时是 `unknown`），用来确认正在运行的版本；管理员发时先重新读一次 bot 自己的设置，privacy mode 开着（群里只看得到命令和回复它的消息）就在末尾加 `⚠️ privacy mode on: in groups I see only commands and replies to me` |
 
 回复类命令用错对象时：
 - 回复一个**还在生成**的回答：`/raw` `/dump` `/retry` `/continue` `/prefix 名字` 都提示"还在生成，完成后再试"；`/info` 照常（显示到目前为止的尝试）；直接回复或 `/m` 会排队：先回一条"⏳ queued"，等那个回答完成后再开始。

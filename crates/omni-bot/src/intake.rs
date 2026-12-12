@@ -123,7 +123,8 @@ async fn on_update(app: &Arc<App>, bot: &Arc<BotConn>, update: tl::enums::Update
             return Ok(());
         }
         tl::enums::Update::BotCallbackQuery(q) => return crate::commands::on_callback(app, bot, q).await,
-        // The bot's own user changed (e.g. a username): what `/cmd@name` accepts goes by it.
+        // The bot's own user changed (a username, a setting in @BotFather):
+        // what `/cmd@name` accepts and an admin's /ping go by it.
         tl::enums::Update::User(u) if u.user_id == bot.user_id => {
             bot.reread_self_soon();
             return Ok(());

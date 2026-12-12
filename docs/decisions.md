@@ -106,6 +106,7 @@
 | D98 | 排队提示被回答替换（作者 2026-11-22："真正处理的消息发送出来，就把这条排队的消息删掉"）：接着一个还在生成的回答时，先发 `⏳ queued` 提示（固定的 outbox 链接：回复的消息 + 负的 part 号），再建回合；排队的回答的第一条消息发出后删掉它，回答恢复（重启、重试）时也检查一次；几个模型同时排队时由第一个发出的回答删。 |
 | D99 | 自动重试只给过一会儿可能自己好的错误（作者 2026-11-22："如果是找不到模型、请求参数错误或者是拒答之类的，请不要重试"；余额用完也不重试，"不可能在半分钟之内就充上钱"）：各平台没分类的错误（没有状态码、类型、错误码）默认不重试，只有错误码或文字说了限流、过载、服务器错误、超时、暂时不可用才重试（`error::transient`）；和钱有关的（额度、余额、账单、欠费、预付，包括 OpenRouter 402 的 in-flight 额度，原来 30 秒后重试）一律不重试（`error::about_money`）；OpenRouter Responses 的 `response.failed` 把 `response.error_type` 一起用来分类（OpenAI 的 `bio_policy` 拒答原来被当成没分类、重试了 4 次）；视频任务以没有解释的状态结束时不再重新提交。bot 自己的检查（花费限额、不支持的内容、失败的上一轮）本来就不重试；只保留 bot 自动 `max_tokens` 超出上下文时立刻缩小重发。 |
 | D100 | 拒答的分类写在错误标题里（作者 2026-11-23：群里发现被拒后要展开 JSON、甚至滚动才看得到是 bio 还是 cyber；只把这部分挪到展开前，其它不动）：提供方以 content_filter/error 结束时，标题括号里 finish_reason 后面接上结束信息里标题还没有的代码字段（`category: cyber` 等）；OpenRouter 的拒答和策略拦截（`error_type` 为 refusal、content_policy_violation，或带审核 `reasons`）标题写 `the request was refused (code: bio_policy)`，直连 OpenAI 的拒答（错误码含 policy：bio_policy、cyber_policy 等）写 `[bio_policy]: the request was refused`，它们那段很长的说明只在展开后的错误对象里（作者："OpenAI 那句长的也去掉吧"）。只取代码（单个词的值，按返回的原样，`error::reason_codes`），说明文字不进标题；直连 Claude 本来就写 `refusal (类别)`，Gemini 本来就写 finishReason，不变。 |
+| D101 | privacy mode 由 bot 自己关（Bot API 10.5 的 `setMySettings`；MTProto 是 layer 234 的 `bots.setBotSettings`，grammers 0.12 只到 233，手写在 `tg/tl_extra.rs`；2026-12-12 在测试 bot 上实测：layer 233 的连接上可用，开、关都立即生效）：每个 bot 启动时读自己的 user，privacy mode 开着就只发 `chat_history: true` 一次（不循环），再读一次并记日志；关不掉就留着警告，管理员的 /ping 也显示（先重新读）。只对之后加入的群生效。`/cmd@名字` 认这个 bot 所有 active 的用户名（大小写不敏感），启动时、管理员 /ping 时、收到关于自己的 `updateUser`/`updateUserName` 时更新。 |
 
 ## 假设（可推翻）
 
@@ -134,3 +135,4 @@
 6. 未定的小项：图片 `detail` 只在 Responses（OpenAI、xAI）和方舟上发送，Chat Completions（Gemini 等）没有这个字段；effort 可选值按官方档位表与 OpenRouter 目录取交集；`openai/gpt-audio` 的语音输出要走 CC。
 7. **大消息编辑的轻重规律**：哪些版式的编辑算重操作还没弄清（rate19），目前保守地全算重；弄清后长回答能更新得更快。
 8. **外层折叠显示正在运行的工具**（作者 2026-11-13：之后再加）：模型卡在工具调用上（搜索、代码执行…还没有结果）时，那串推理和工具调用的外层折叠标题也写出正在进行的是什么工具调用，就像正在进行的思考那样；工具调用有了结果（或后面出现了别的内容）就去掉。
+9. **升级 grammers 到 layer 234+**：`tg/rich.rs` 的 `PageBlockBlockquoteBlocks` 要填新的 `collapsed`（false），可折叠引用可改成能放块的 `pageBlockBlockquoteBlocks collapsed`；235+ 起用生成的 `bots::SetBotSettings` 代替手写的（grammers master 的 234 没有它）。见 docs/research/telegram.md §10。

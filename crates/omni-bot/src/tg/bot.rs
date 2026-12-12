@@ -19,6 +19,7 @@ use rusqlite::params;
 use tracing::{info, warn};
 
 use super::gate::Gates;
+use super::tl_extra::SetBotSettings;
 use crate::config::BotConfig;
 use crate::store::Db;
 use crate::store::session::BotSession;
@@ -43,12 +44,17 @@ impl RetryPolicy for Policy {
     }
 }
 
-/// What the bot's own user says about it: read at startup and when Telegram
-/// says that user changed.
+/// What the bot's own user says about it: read at startup, again after turning
+/// privacy mode off, when an admin sends /ping, and when Telegram says that
+/// user changed.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SelfInfo {
     /// Every username `/cmd@name` may name this bot by ([`usernames_of`]).
     pub usernames: Vec<String>,
+    /// Privacy mode is on (`bot_chat_history` unset): in a group where the bot
+    /// is not an admin, Telegram shows it only commands for it and replies to
+    /// it, never a message that starts with a prefix.
+    pub privacy_mode: bool,
 }
 
 impl SelfInfo {
@@ -57,6 +63,7 @@ impl SelfInfo {
         match user {
             tl::enums::User::User(u) => Some(SelfInfo {
                 usernames: usernames_of(u.username.as_deref(), u.usernames.as_deref().unwrap_or_default()),
+                privacy_mode: u.bot && !u.bot_chat_history,
             }),
             tl::enums::User::Empty(_) => None,
         }
@@ -131,9 +138,12 @@ impl BotConn {
         if user_id != token_user_id {
             bail!("bot {:?}: session belongs to user {user_id}, token to {token_user_id}", cfg.name);
         }
-        let me = SelfInfo::of(&me.raw).unwrap_or_default();
+        let mut me = SelfInfo::of(&me.raw).unwrap_or_default();
+        if me.privacy_mode {
+            me = turn_privacy_off(&client, &cfg.name).await.unwrap_or(me);
+        }
         db.meta_set(&format!("bot:{}:user_id", cfg.name), &user_id.to_string()).await?;
-        info!(bot = %cfg.name, user_id, usernames = ?me.usernames, "connected");
+        info!(bot = %cfg.name, user_id, usernames = ?me.usernames, privacy_mode = me.privacy_mode, "connected");
 
         let stream = client
             .stream_updates(updates, UpdatesConfiguration { catch_up: true })
@@ -153,8 +163,14 @@ impl BotConn {
         self.me.read().usernames.clone()
     }
 
+    /// Whether privacy mode was on when the bot's own user was last read.
+    pub fn privacy_mode(&self) -> bool {
+        self.me.read().privacy_mode
+    }
+
     /// Read the bot's own user again and keep what it says, logging what
-    /// changed: a username added or switched off while the bot runs.
+    /// changed: a username added or switched off, privacy mode switched in
+    /// @BotFather while the bot runs.
     pub async fn reread_self(&self) -> Result<SelfInfo, InvocationError> {
         let user = fetch_self(&self.client).await?;
         let Some(new) = SelfInfo::of(&user) else { return Ok(self.me.read().clone()) };
@@ -162,13 +178,22 @@ impl BotConn {
         if old.usernames != new.usernames {
             info!(bot = %self.name, usernames = ?new.usernames, "the bot's usernames changed");
         }
+        match (old.privacy_mode, new.privacy_mode) {
+            (false, true) => {
+                warn!(bot = %self.name, "privacy mode is on now: in groups where the bot is not an admin it sees no prefixes; turn it off with /setprivacy in @BotFather")
+            }
+            (true, false) => {
+                info!(bot = %self.name, "privacy mode is off now; this holds for groups the bot joins from now on")
+            }
+            _ => {}
+        }
         Ok(new)
     }
 
     /// [`Self::reread_self`] in the background, for the update loop (which
     /// never waits on the network): Telegram said the bot's own user changed
     /// (`updateUser`, `updateUserName`). Whether it tells a bot about itself
-    /// this way is not verified; a restart reads the user anyway.
+    /// this way is not verified; an admin's /ping reads the user anyway.
     pub fn reread_self_soon(self: &Arc<Self>) {
         let bot = self.clone();
         tokio::spawn(async move {
@@ -274,6 +299,46 @@ async fn fetch_self(client: &Client) -> Result<tl::enums::User, InvocationError>
     users.pop().ok_or(InvocationError::Dropped("users.getUsers returned no user"))
 }
 
+/// Privacy mode keeps every prefix in a group from the bot (unless it is an
+/// admin there), so the bot turns it off itself with `bots.setBotSettings`
+/// (Bot API 10.5), setting nothing else: once per start, never in a loop.
+/// Telegram may not accept this layer-234 method on our layer-233 connection
+/// (not verified yet); then the warning stays, in the log and in an admin's
+/// /ping, and @BotFather is the way. Returns what the bot's own user says
+/// afterwards, when that could be read.
+async fn turn_privacy_off(client: &Client, bot: &str) -> Option<SelfInfo> {
+    warn!(
+        bot,
+        "privacy mode is on: in groups where the bot is not an admin it sees only commands and replies to it, never a prefix; turning it off"
+    );
+    let answer = client.invoke(&SetBotSettings { chat_history: Some(true), ..Default::default() }).await;
+    if let Err(e) = &answer {
+        warn!(bot, error = %e, "bots.setBotSettings failed");
+    }
+    // What Telegram says now, whatever the answer was: one that could not be
+    // read (or never came) may still have changed the setting.
+    let after = match (fetch_self(client).await, &answer) {
+        (Ok(user), _) => SelfInfo::of(&user),
+        (Err(e), Ok(user)) => {
+            warn!(bot, error = %e, "re-reading the bot's own user failed; going by the answer of bots.setBotSettings");
+            SelfInfo::of(user)
+        }
+        (Err(e), Err(_)) => {
+            warn!(bot, error = %e, "re-reading the bot's own user failed: privacy mode is probably still on; turn it off with /setprivacy in @BotFather");
+            None
+        }
+    }?;
+    if after.privacy_mode {
+        warn!(bot, "privacy mode is still on: turn it off with /setprivacy in @BotFather");
+    } else {
+        info!(
+            bot,
+            "turned privacy mode off; this holds for groups the bot joins from now on: where it already is, remove and re-add it (or make it an admin) for it to see prefixes"
+        );
+    }
+    Some(after)
+}
+
 async fn reset_session_if_token_changed(db: &Db, bot: &str, token_user_id: i64) -> Result<()> {
     let key = format!("bot:{bot}:user_id");
     let Some(prev) = db.meta_get(&key).await? else { return Ok(()) };
@@ -303,14 +368,18 @@ mod tests {
     }
 
     /// A bot's own user as `users.getUsers` returns it, with what these tests vary.
-    fn bot_user(username: Option<&str>, usernames: Option<Vec<tl::enums::Username>>) -> tl::enums::User {
+    fn bot_user(
+        username: Option<&str>,
+        usernames: Option<Vec<tl::enums::Username>>,
+        chat_history: bool,
+    ) -> tl::enums::User {
         tl::types::User {
             is_self: true,
             contact: false,
             mutual_contact: false,
             deleted: false,
             bot: true,
-            bot_chat_history: true,
+            bot_chat_history: chat_history,
             bot_nochats: false,
             verified: false,
             restricted: false,
@@ -382,10 +451,12 @@ mod tests {
 
     #[test]
     fn self_info_of_the_bots_user() {
-        let one = SelfInfo::of(&bot_user(Some("OmniBot"), None)).unwrap();
-        assert_eq!(one, SelfInfo { usernames: vec!["OmniBot".into()] });
-        let two = SelfInfo::of(&bot_user(None, Some(vec![name("OmniBot", true, true), name("omni_ai", true, false)])));
-        assert_eq!(two, Some(SelfInfo { usernames: vec!["OmniBot".into(), "omni_ai".into()] }));
+        // Privacy mode is on when the bot may not read the chat history.
+        let on = SelfInfo::of(&bot_user(Some("OmniBot"), None, false)).unwrap();
+        assert_eq!(on, SelfInfo { usernames: vec!["OmniBot".into()], privacy_mode: true });
+        let off =
+            SelfInfo::of(&bot_user(None, Some(vec![name("OmniBot", true, true), name("omni_ai", true, false)]), true));
+        assert_eq!(off, Some(SelfInfo { usernames: vec!["OmniBot".into(), "omni_ai".into()], privacy_mode: false }));
         assert_eq!(SelfInfo::of(&tl::types::UserEmpty { id: 42 }.into()), None);
     }
 }

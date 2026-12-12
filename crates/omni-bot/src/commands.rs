@@ -129,19 +129,35 @@ pub async fn run(app: &Arc<App>, bot: &Arc<BotConn>, ib: &Inbound, name: &str, a
             Access::NotAllowed => format!("{place} is not allowed"),
         };
         let up = jiff::Timestamp::now().duration_since(app.started_at);
+        // Privacy mode keeps every prefix in a group from the bot (unless it is an
+        // admin there): an admin sees it here. The bot's user is read again first,
+        // so the warning goes as soon as privacy mode is off (e.g. in @BotFather).
+        let privacy = admin
+            && match bot.reread_self().await {
+                Ok(me) => me.privacy_mode,
+                Err(e) => {
+                    tracing::warn!(error = %e, "re-reading the bot's own user failed");
+                    bot.privacy_mode()
+                }
+            };
         say(
             app,
             bot,
             ib,
             &format!(
-                "pong · chat_id={} · user_id={}{}{} · {here} · bot={} · up {} · build {}",
+                "pong · chat_id={} · user_id={}{}{} · {here} · bot={} · up {} · build {}{}",
                 ib.chat_id,
                 user,
                 ib.payload.sender_username.as_ref().map(|u| format!(" (@{u})")).unwrap_or_default(),
                 if admin { " · admin" } else { "" },
                 bot.name,
                 fmt_uptime(up.as_secs().max(0) as u64),
-                crate::BUILD
+                crate::BUILD,
+                if privacy {
+                    " · ⚠️ privacy mode on: in groups I see only commands and replies to me"
+                } else {
+                    ""
+                },
             ),
         )
         .await;
