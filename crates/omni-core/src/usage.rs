@@ -85,17 +85,37 @@ pub struct Unbilled {
 pub enum Counted {
     /// Executed search queries (Google Search, image search and Maps on Gemini 3 and newer).
     SearchQueries,
+    /// Search queries known only from what an answer cites (Gemini's grounding
+    /// metadata, without the tools' own calls): the model may have run more,
+    /// and Google bills those too.
+    SearchQueriesAtLeast,
     /// Prompts grounded with Google Search or Maps (Gemini 2.5).
     GroundedPrompts,
 }
 
 impl Counted {
-    /// `count` of these in words: `1 search`, `24 searches`.
+    /// `count` of these in words: `1 search`, `24 searches`, `at least 3 searches`.
     pub fn words(self, count: u64) -> String {
-        let (one, many) = match self {
-            Counted::SearchQueries => ("search", "searches"),
-            Counted::GroundedPrompts => ("grounded prompt", "grounded prompts"),
+        let (at_least, one, many) = match self {
+            Counted::SearchQueries => ("", "search", "searches"),
+            Counted::SearchQueriesAtLeast => ("at least ", "search", "searches"),
+            Counted::GroundedPrompts => ("", "grounded prompt", "grounded prompts"),
         };
-        format!("{count} {}", if count == 1 { one } else { many })
+        format!("{at_least}{count} {}", if count == 1 { one } else { many })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn counted_words() {
+        assert_eq!(Counted::SearchQueries.words(24), "24 searches");
+        assert_eq!(Counted::SearchQueriesAtLeast.words(1), "at least 1 search");
+        assert_eq!(Counted::SearchQueriesAtLeast.words(3), "at least 3 searches");
+        assert_eq!(Counted::GroundedPrompts.words(2), "2 grounded prompts");
+        // Stored with the usage: the names stay.
+        assert_eq!(serde_json::to_value(Counted::SearchQueriesAtLeast).unwrap(), "search_queries_at_least");
     }
 }

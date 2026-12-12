@@ -17,9 +17,12 @@
 //!   `google_search_image`, `google_maps`, `url_context`, `file_search`,
 //!   `media_processing`). They replace the calls made up from the grounding
 //!   metadata below; sources and suggestions still come from it.
-//! - Grounding: `webSearchQueries` → a `google_search` (or `google_maps`)
-//!   tool call as soon as they arrive (with `imageSearchQueries` too), with
-//!   the Search Suggestions: the chips of `searchEntryPoint.renderedContent`
+//! - Grounding: the queries the answer cites (`webSearchQueries`, with
+//!   `imageSearchQueries`; Google can leave out uncited ones) → a
+//!   `google_search` (or `google_maps`) tool call where the tools' own calls
+//!   did not come as parts (the image models, Gemini 2.5), shown before the
+//!   answer it grounds, with the Search Suggestions: the chips of
+//!   `searchEntryPoint.renderedContent`
 //!   (the only form Google sent in the 2026-11-12 traffic; `sdkBlob` is read
 //!   when present), also listed with the sources (Google's terms require
 //!   showing them with grounded answers); `groundingChunks` (web, maps with
@@ -30,6 +33,10 @@
 //!   chunk indices across the whole stream). `urlContextMetadata` → a
 //!   `url_context` tool call; `citationMetadata` (recitation) → citations
 //!   labelled as recitations (entries without a `uri` are skipped).
+//! - Search fees (left out of the cost, [`pricing::grounding_fees`]): the
+//!   unique queries of the tools' own calls; without such parts, those of the
+//!   grounding metadata, as a minimum (`+ at least 3 searches`): Google bills
+//!   uncited queries too.
 //! - Long decode (Gemini 4): a chunk with `continuationToken` and no
 //!   `finishReason` is a checkpoint (after 32K tokens, every ~5K): the usage so
 //!   far is billed (`Usage`: a stream dropped after a checkpoint is paid up to
@@ -194,8 +201,15 @@ pub struct ChunkParser {
     seq: usize,
     chunks: Vec<Value>,
     supports: Vec<Value>,
+    /// The queries of the grounding metadata (`webSearchQueries`,
+    /// `imageSearchQueries`): those the answer cites (Google "can omit queries
+    /// that the model does not cite").
     queries: Vec<String>,
     image_queries: Vec<String>,
+    /// The queries of this stream's tool calls (`toolCall` parts, `args.queries`):
+    /// every one the model ran (Maps queries with the web ones).
+    called_queries: Vec<String>,
+    called_image_queries: Vec<String>,
     suggestions: Option<Value>,
     search_call: Option<(String, String)>,
     cited: usize,
@@ -265,6 +279,8 @@ impl ChunkParser {
             supports: Vec::new(),
             queries: Vec::new(),
             image_queries: Vec::new(),
+            called_queries: Vec::new(),
+            called_image_queries: Vec::new(),
             suggestions: None,
             search_call: None,
             cited: 0,
@@ -377,18 +393,34 @@ impl ChunkParser {
     }
 
     fn grounding_use(&self) -> GroundingUse {
-        // Every executed query is billed: web and image searches apart.
+        // Google bills every unique non-empty query the model runs, cited or not:
+        // web and image searches apart.
         let unique = |list: &[String]| {
             let mut q: Vec<&str> = list.iter().map(|q| q.trim()).filter(|q| !q.is_empty()).collect();
             q.sort_unstable();
             q.dedup();
             q.len()
         };
+        // The tools' own calls (with tool invocations on, also those carried over
+        // from before a checkpoint, billed with that part) list every query run;
+        // without them only the cited ones are known: a minimum.
+        let (queries, at_least) = if self.search_traced() {
+            (unique(&self.called_queries) + unique(&self.called_image_queries), false)
+        } else {
+            (unique(&self.queries) + unique(&self.image_queries), true)
+        };
         GroundingUse {
-            queries: unique(&self.queries) + unique(&self.image_queries),
+            queries,
+            at_least,
             web_results: self.chunks.iter().any(|c| c.get("web").is_some() || c.get("image").is_some()),
             maps_results: self.chunks.iter().any(|c| c.get("maps").is_some()),
         }
+    }
+
+    /// Search or Maps calls came as parts (`toolCall`), in this stream or before
+    /// the checkpoint it resumes from.
+    fn search_traced(&self) -> bool {
+        self.traced.iter().any(|t| t.starts_with("GOOGLE_SEARCH") || t == "GOOGLE_MAPS")
     }
 
     /// One `data:` chunk.
@@ -676,7 +708,8 @@ impl ChunkParser {
         let response = t.get("response").cloned();
         if !done {
             // Billed per query (Maps queries are search queries too).
-            let list = if ty == "GOOGLE_SEARCH_IMAGE" { &mut self.image_queries } else { &mut self.queries };
+            let list =
+                if ty == "GOOGLE_SEARCH_IMAGE" { &mut self.called_image_queries } else { &mut self.called_queries };
             if matches!(ty.as_str(), "GOOGLE_SEARCH_WEB" | "GOOGLE_SEARCH_IMAGE" | "GOOGLE_MAPS") {
                 for q in args.as_ref().and_then(|a| a.get("queries")).and_then(Value::as_array).into_iter().flatten() {
                     if let Some(q) = q.as_str()
@@ -731,6 +764,10 @@ impl ChunkParser {
         }
     }
 
+    /// Grounding metadata: the queries the answer cites (shown as the search
+    /// call where the tools' own calls did not come as parts, and then counted
+    /// for the fee as a minimum: [`Self::grounding_use`]), sources, supports and
+    /// Search Suggestions.
     fn grounding(&mut self, g: &Value, evs: &mut Vec<StreamEvent>) {
         let mut changed = false;
         for (camel, snake, image) in
@@ -776,7 +813,7 @@ impl ChunkParser {
             return;
         }
         // The real calls came as parts, where they ran.
-        if self.traced.iter().any(|t| t.starts_with("GOOGLE_SEARCH") || t == "GOOGLE_MAPS") {
+        if self.search_traced() {
             return;
         }
         let (id, name) = match &self.search_call {

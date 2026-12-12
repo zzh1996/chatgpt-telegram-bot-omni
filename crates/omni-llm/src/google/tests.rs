@@ -633,6 +633,12 @@ fn searches(n: u64) -> Unbilled {
     Unbilled { what: Counted::SearchQueries, count: n, usd: n as f64 * 0.014 }
 }
 
+/// At least `n` search queries: those the grounding metadata lists (the answer
+/// cites), without the tools' own calls.
+fn searches_at_least(n: u64) -> Unbilled {
+    Unbilled { what: Counted::SearchQueriesAtLeast, ..searches(n) }
+}
+
 #[test]
 fn stream_thoughts_text_signature_and_usage() {
     // Shapes of docs/research/gemini.md §7.
@@ -731,13 +737,13 @@ fn search_grounding_becomes_a_tool_call_and_citations() {
     let a = accumulate(&evs);
     assert!(matches!(&a.parts()[0], Part::ToolCall(t) if t.name == "google_search"));
     assert!(matches!(&a.parts()[1], Part::Text { citations, .. } if citations.len() == 2));
-    // Two billable queries (the empty one is not billed), left out of the cost;
-    // tool-use tokens at the input rate.
+    // Two billable queries (the empty one is not billed), left out of the cost: at
+    // least, as only the cited ones are listed; tool-use tokens at the input rate.
     let u = usages(&evs)[0];
     assert_eq!(u.input_tokens, Some(400));
     let expected = (400.0 * 0.75 + 40.0 * 3.75) / 1e6;
     assert!((u.cost_usd.unwrap() - expected).abs() < 1e-12, "{:?}", u.cost_usd);
-    assert_eq!(u.unbilled, vec![searches(2)]);
+    assert_eq!(u.unbilled, vec![searches_at_least(2)]);
 }
 
 #[test]
@@ -803,7 +809,7 @@ fn maps_grounding_attributes_google_maps() {
     let u = usages(&evs)[0];
     let expected = (10.0 * 0.75 + 20.0 * 3.75) / 1e6;
     assert!((u.cost_usd.unwrap() - expected).abs() < 1e-12);
-    assert_eq!(u.unbilled, vec![searches(1)], "a Maps query is a search query");
+    assert_eq!(u.unbilled, vec![searches_at_least(1)], "a Maps query is a search query");
 }
 
 #[test]
@@ -1424,11 +1430,36 @@ fn web_and_image_queries_are_billed_apart() {
         (cites[0].url.as_deref(), cites[0].title.as_deref()),
         (Some("https://example.org/butterflies"), Some("Butterflies of Peru"))
     );
-    // One web and one image query at $14 per 1,000 each (apart); 1,120 image tokens at $30/M.
+    // One web and one image query at $14 per 1,000 each (apart), at least: the image
+    // models return no calls of their own; 1,120 image tokens at $30/M.
     let u = usages(&evs)[0];
     let expected = (10.0 * 1.50 + 1120.0 * 30.0) / 1e6;
     assert!((u.cost_usd.unwrap() - expected).abs() < 1e-12, "{:?}", u.cost_usd);
-    assert_eq!(u.unbilled, vec![searches(2)]);
+    assert_eq!(u.unbilled, vec![searches_at_least(2)]);
+}
+
+/// The tools' own calls list every query the model ran ("including uncited
+/// queries"); the grounding metadata only those the answer cites. With the calls,
+/// their queries are the count; calls carried over from before a checkpoint were
+/// billed with the hop that made them.
+#[test]
+fn search_fees_count_the_queries_of_the_calls() {
+    let call = |q: &[&str]| json!({"candidates": [{"content": {"parts": [{"toolCall": {"toolType": "GOOGLE_SEARCH_WEB", "args": {"queries": q}, "id": "s1"}}]}}]});
+    let end = |cited: &[&str]| {
+        json!({"candidates": [{"content": {"parts": [{"text": "x"}]}, "finishReason": "STOP",
+            "groundingMetadata": {"webSearchQueries": cited}}],
+            "usageMetadata": {"promptTokenCount": 10, "candidatesTokenCount": 1}})
+    };
+    let body = json!({"tools": [{"googleSearch": {}}], "toolConfig": {"includeServerSideToolInvocations": true}});
+    // Three run (one twice), one cited.
+    let mut p = parser("gemini-4-carbon", body.clone());
+    let evs = run(&mut p, &[call(&["a", "b"]), call(&["c", "a", " "]), end(&["b"])]);
+    assert_eq!(usages(&evs)[0].unbilled, vec![searches(3)]);
+    // A hop resumed after a checkpoint, without new searches: the earlier hop's.
+    let carried = vec![json!({"toolCall": {"toolType": "GOOGLE_SEARCH_WEB", "args": {"queries": ["a"]}, "id": "s1"}})];
+    let mut p = ChunkParser::new("gemini-4-carbon", &body, NOW, carried);
+    let evs = run(&mut p, &[end(&["a"])]);
+    assert!(usages(&evs)[0].unbilled.is_empty(), "{:?}", usages(&evs)[0].unbilled);
 }
 
 #[tokio::test]
@@ -1720,7 +1751,13 @@ fn prices_by_tier_date_and_modality() {
     assert_eq!(fees(GroundingUse { queries: 3, ..Default::default() }, "gemini-3.8-flash"), vec![searches(3)]);
     assert!(fees(GroundingUse::default(), "gemini-3.8-flash").is_empty());
     assert!(fees(GroundingUse { queries: 3, ..Default::default() }, "gemini-9").is_empty(), "no price, no fee");
-    let grounded = GroundingUse { queries: 2, web_results: true, maps_results: true };
+    // Known only from the queries an answer cites (the image models): a minimum.
+    let cited = GroundingUse { queries: 2, at_least: true, ..Default::default() };
+    assert_eq!(
+        fees(cited, "gemini-nano-banana-2.1"),
+        vec![Unbilled { what: Counted::SearchQueriesAtLeast, count: 2, usd: 0.028 }]
+    );
+    let grounded = GroundingUse { queries: 2, at_least: false, web_results: true, maps_results: true };
     assert_eq!(
         fees(grounded, "gemini-2.5-flash-lite"),
         vec![Unbilled { what: Counted::GroundedPrompts, count: 2, usd: 0.035 + 0.025 }],

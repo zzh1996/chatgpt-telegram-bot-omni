@@ -449,7 +449,7 @@ Long reasoning and tool calls are shortened to their latest part, with a note at
 - What was asked for: `effort max · web search` and the like.
 - `in 1,234 (cached 1,000)` — input tokens, of which 1,000 were read from the cache (billed at the cache price); `cache write` — written to it.
 - `out 567 (reasoning 400)` — output tokens, and how many were reasoning.
-- The cost in USD. `≈` means my estimate from the platform's prices (the platform reported none); `+ code execution` and the like name a charge the estimate leaves out. `+ 24 searches ≈{USD}0.336` is a charge a monthly free allowance may cover, so it is not in the cost or the spend limits; the amount is what it costs once the allowance is used up.
+- The cost in USD. `≈` means my estimate from the platform's prices (the platform reported none); `+ code execution` and the like name a charge the estimate leaves out. `+ 24 searches ≈{USD}0.336` is a charge a monthly free allowance may cover, so it is not in the cost or the spend limits; the amount is what it costs once the allowance is used up. `+ at least 3 searches`: the platform reported only the searches the answer cites, so there were at least that many.
 - How long it took.
 - `attempt 2/4` — I retried; `continued` — written by /continue.
 - `via …` — which provider served it on OpenRouter.
@@ -486,7 +486,7 @@ Long reasoning and tool calls are shortened to their latest part, with a note at
 - 请求了什么：`effort max · web search` 之类。
 - `in 1,234 (cached 1,000)` — 输入 token，其中 1,000 是从缓存读的（按缓存价计费）；`cache write` — 写入缓存的。
 - `out 567 (reasoning 400)` — 输出 token，其中多少是推理。
-- 费用（USD）。`≈` 表示是我按平台价格估算的（平台没有给出费用）；`+ code execution` 之类表示估算里没算进去的收费。`+ 24 searches ≈{USD}0.336` 是可能被每月免费额度覆盖的收费，所以不算进费用和限额；金额是免费额度用完后的价钱。
+- 费用（USD）。`≈` 表示是我按平台价格估算的（平台没有给出费用）；`+ code execution` 之类表示估算里没算进去的收费。`+ 24 searches ≈{USD}0.336` 是可能被每月免费额度覆盖的收费，所以不算进费用和限额；金额是免费额度用完后的价钱。`+ at least 3 searches` 表示平台只报告了回答引用的搜索，实际至少这么多。
 - 用了多长时间。
 - `attempt 2/4` — 我重试过；`continued` — 是 /continue 写的。
 - `via …` — 在 OpenRouter 上由哪个提供方处理。

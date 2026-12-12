@@ -465,10 +465,16 @@ pub fn card(s: &ModelSpec, budget: u64) -> crate::card::ModelCard {
     }
     match grounding {
         Some(Grounding::PerQuery(q)) if s.tools.contains(&Tool::Search) => {
+            // Without the tools' own calls (the image models) only the cited queries are known.
+            let shown = if s.tool_invocations {
+                "shown after the cost"
+            } else {
+                "shown after the cost, as a minimum: Google reports only the queries the answer cites"
+            };
             c.row(
                 PRICE,
                 "+s / +m queries",
-                format!("{} per 1,000 after a free monthly allowance (shown after the cost)", usd(q * 1000.0)),
+                format!("{} per 1,000 after a free monthly allowance ({shown})", usd(q * 1000.0)),
             );
         }
         Some(Grounding::PerPrompt { search, maps }) => {

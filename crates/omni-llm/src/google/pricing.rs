@@ -21,7 +21,8 @@
 //!
 //! Grounding is priced apart and left out of the cost ([`grounding_fees`]):
 //! Gemini 3 and newer $14 per 1,000 executed (unique, non-empty) search
-//! queries for Google Search and Google Maps alike; Gemini 2.5 $35 (Search)
+//! queries for Google Search and Google Maps alike, "including uncited
+//! queries" (the Search guide, 2026-12-12; [`GroundingUse::queries`]); Gemini 2.5 $35 (Search)
 //! / $25 (Maps) per 1,000 grounded prompts. The free allowances (5,000
 //! queries a month shared by all Gemini 3+ models; 1,500 / 10,000 grounded
 //! prompts a day on 2.5) depend on the whole project's usage, which the bot
@@ -223,9 +224,17 @@ pub fn price(model: &str, tier: Tier, now: i64) -> Option<Price> {
 /// Grounding work seen in a response (for the per-query / per-prompt fees).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct GroundingUse {
-    /// Unique non-empty search queries (`webSearchQueries` + `imageSearchQueries`;
-    /// Maps grounding reports its queries there too).
+    /// Unique non-empty search queries, web and image searches apart (Maps
+    /// queries count as search queries): those of the tools' own calls
+    /// (`toolCall` parts, `args.queries`) where the response has them; else
+    /// those of the grounding metadata (`webSearchQueries` +
+    /// `imageSearchQueries`), which "can omit queries that the model does not
+    /// cite" while Google bills "every unique non-empty search query the model
+    /// runs, including uncited queries" (the Search guide, 2026-12-12).
     pub queries: usize,
+    /// `queries` comes from the grounding metadata: a minimum (the image
+    /// models return no tool-call parts).
+    pub at_least: bool,
     /// Web search sources were returned (2.5: a grounded Search prompt).
     pub web_results: bool,
     /// Google Maps sources were returned (2.5: a grounded Maps prompt).
@@ -324,7 +333,8 @@ pub fn grounding_fees(model: &str, now: i64, g: &GroundingUse) -> Vec<Unbilled> 
     let Some(p) = price(model, Tier::Standard, now) else { return Vec::new() };
     match p.grounding {
         Grounding::PerQuery(q) if g.queries > 0 => {
-            vec![Unbilled { what: Counted::SearchQueries, count: g.queries as u64, usd: g.queries as f64 * q }]
+            let what = if g.at_least { Counted::SearchQueriesAtLeast } else { Counted::SearchQueries };
+            vec![Unbilled { what, count: g.queries as u64, usd: g.queries as f64 * q }]
         }
         Grounding::PerQuery(_) => Vec::new(),
         // A prompt counts as grounded when it returned sources of that kind.
