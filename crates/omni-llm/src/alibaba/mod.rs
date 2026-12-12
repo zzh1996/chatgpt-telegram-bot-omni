@@ -58,7 +58,7 @@ use omni_core::content::{Part, Role, Turn};
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
-use crate::error::{ErrorKind, LlmError, Retry, retry_for_status};
+use crate::error::{ErrorKind, LlmError, Retry, retry_for_status_and_text};
 use crate::event::StreamEvent;
 use crate::openrouter::chat::ChunkParser;
 use crate::openrouter::options::{Applied, overlay};
@@ -1025,9 +1025,9 @@ pub fn error_from_json(err: &Value, http_status: Option<u16>, retry_after: Optio
         c if c.starts_with("InternalError.Algo.InvalidParameter") => Retry::Never,
         // TPM limit; "Free allocated quota exceeded" is a used-up free quota (no pay-as-you-go).
         "Throttling.AllocationQuota" | "insufficient_quota" if message.contains("Free allocated quota") => Retry::Never,
-        c if c.starts_with("Throttling") => Retry::After(retry_after.unwrap_or(20)),
+        c if c.starts_with("Throttling") => crate::error::rate_limit_retry(&message, retry_after),
         "insufficient_quota" | "limit_requests" | "limit_burst_rate" | "rate_limit_exceeded" => {
-            Retry::After(retry_after.unwrap_or(20))
+            crate::error::rate_limit_retry(&message, retry_after)
         }
         "InternalError"
         | "internal_error"
@@ -1063,7 +1063,7 @@ pub fn error_from_json(err: &Value, http_status: Option<u16>, retry_after: Optio
         | "model_not_supported"
         | "WorkSpaceNotFound"
         | "NotFound" => Retry::Never,
-        _ => http_status.map(|s| retry_for_status(s, retry_after)).unwrap_or(Retry::Never),
+        _ => http_status.map(|s| retry_for_status_and_text(s, retry_after, &message)).unwrap_or(Retry::Never),
     };
     LlmError {
         kind,

@@ -57,7 +57,7 @@ use serde_json::{Map, Value, json};
 use tokio_util::sync::CancellationToken;
 
 use crate::chatstream::{self, EventParser};
-use crate::error::{ErrorKind, LlmError, Retry, retry_for_status};
+use crate::error::{ErrorKind, LlmError, Retry, retry_for_status_and_text};
 use crate::event::StreamEvent;
 use crate::openrouter::chat::ChunkParser;
 use crate::openrouter::options::{Applied, overlay};
@@ -959,14 +959,15 @@ pub fn error_from_json(err: &Value, http_status: Option<u16>, retry_after: Optio
     };
     let message = err.get("message").and_then(Value::as_str).unwrap_or("(no message)").to_string();
     let retry = match code.as_str() {
-        // Rate limit (per-model concurrency) and overload: retry, the latter after longer.
-        "1302" => Retry::After(retry_after.unwrap_or(20)),
+        // Rate limit (per-model concurrency; not a limit of 0) and overload: retry, the latter
+        // after longer.
+        "1302" => crate::error::rate_limit_retry(&message, retry_after),
         "1305" => Retry::After(retry_after.unwrap_or(30)),
         // Server-side failures ("try again later").
         "1200" | "1230" | "1234" => retry_after.map_or(Retry::Backoff, Retry::After),
         c if FINAL_CODES.contains(&c) => Retry::Never,
         _ => match http_status {
-            Some(s) => retry_for_status(s, retry_after),
+            Some(s) => retry_for_status_and_text(s, retry_after, &message),
             None => Retry::Never,
         },
     };
@@ -1534,6 +1535,12 @@ mod tests {
         let retry = |status: u16, code: &str| chatstream::http_error(status, None, &body(code), error_from_json).retry;
         assert_eq!(retry(429, "1302"), Retry::After(20));
         assert_eq!(retry(429, "1305"), Retry::After(30));
+        // A limit of 0 (worded as on other platforms) never passes by itself.
+        let zero = |code: &str| format!(r#"{{"error":{{"code":"{code}","message":"rate limit: 0"}}}}"#);
+        for code in ["1302", "9999"] {
+            assert_eq!(chatstream::http_error(429, Some(5), &zero(code), error_from_json).retry, Retry::Never);
+        }
+        assert_eq!(retry(429, "9999"), Retry::After(20));
         assert_eq!(retry(500, "1200"), Retry::Backoff);
         assert_eq!(retry(500, "1234"), Retry::Backoff);
         for (status, code) in

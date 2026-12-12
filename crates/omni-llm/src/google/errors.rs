@@ -62,7 +62,7 @@ pub fn error_from_json(err: &Value, http_status: Option<u16>, retry_after: Optio
     let retry = if overflow || exhausted || crate::error::about_money(&message) {
         Retry::Never
     } else if rate_limited {
-        if daily { Retry::Never } else { Retry::After(wait.unwrap_or(20)) }
+        if daily || crate::error::zero_limit(&message) { Retry::Never } else { Retry::After(wait.unwrap_or(20)) }
     } else {
         match status {
             // 499 CANCELLED: the connection was closed (not by the request's fault).

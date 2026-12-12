@@ -34,7 +34,7 @@ use omni_core::usage::CostSource;
 use serde_json::{Value, json};
 
 use super::models::{ModelSpec, estimate_cost};
-use crate::error::{ErrorKind, LlmError, Retry, retry_for_status};
+use crate::error::{ErrorKind, LlmError, Retry, retry_for_status_and_text};
 use crate::event::StreamEvent;
 use crate::openrouter::messages;
 
@@ -613,7 +613,7 @@ pub fn error_from_json(err: &Value, http_status: Option<u16>, retry_after: Optio
         | "not_found_error"
         | "request_too_large" => Retry::Never,
         _ => match http_status {
-            Some(s) => retry_for_status(s, retry_after),
+            Some(s) => retry_for_status_and_text(s, retry_after, &message),
             None => crate::error::transient_or_never(&[Some(ty), Some(message.as_str())]),
         },
     };

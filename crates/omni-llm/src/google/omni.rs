@@ -99,7 +99,7 @@ use serde_json::{Map, Value, json};
 use tokio_util::sync::CancellationToken;
 
 use super::NAME;
-use crate::error::{ErrorKind, LlmError, Retry, retry_for_status};
+use crate::error::{ErrorKind, LlmError, Retry, retry_for_status_and_text};
 use crate::event::StreamEvent;
 use crate::openai::media::{self, MediaInput};
 use crate::openrouter::options::{Applied, overlay};
@@ -628,7 +628,9 @@ pub fn error_from_json(err: &Value, http_status: Option<u16>, retry_after: Optio
     let code = code.rsplit('/').next().unwrap_or(code);
     let message = err.get("message").and_then(Value::as_str).unwrap_or("(no message)").to_string();
     let retry = match code {
-        "rate_limit_exceeded" | "too_many_requests" | "resource_exhausted" => Retry::After(retry_after.unwrap_or(20)),
+        "rate_limit_exceeded" | "too_many_requests" | "resource_exhausted" => {
+            crate::error::rate_limit_retry(&message, retry_after)
+        }
         "api_error"
         | "internal"
         | "internal_error"
@@ -643,7 +645,7 @@ pub fn error_from_json(err: &Value, http_status: Option<u16>, retry_after: Optio
         | "unknown" => retry_after.map_or(Retry::Backoff, Retry::After),
         c if FINAL_CODES.contains(&c) => Retry::Never,
         _ => match http_status {
-            Some(s) => retry_for_status(s, retry_after),
+            Some(s) => retry_for_status_and_text(s, retry_after, &message),
             None => Retry::Never,
         },
     };
@@ -715,10 +717,12 @@ impl Api<'_> {
             let text = String::from_utf8_lossy(&bytes).to_string();
             self.observer.body_text(&text);
             let mut e = crate::chatstream::http_error(status, retry_after, &text, error_from_json);
-            // The server's explicit hint wins, as in the official SDKs.
+            // The server's explicit hint wins, as in the official SDKs, except over a zero limit.
             match should_retry {
                 Some(false) => e.retry = Retry::Never,
-                Some(true) if e.retry == Retry::Never => e.retry = retry_after.map_or(Retry::Backoff, Retry::After),
+                Some(true) if e.retry == Retry::Never && !crate::error::zero_limit(&text) => {
+                    e.retry = retry_after.map_or(Retry::Backoff, Retry::After)
+                }
                 _ => {}
             }
             return Err(e);

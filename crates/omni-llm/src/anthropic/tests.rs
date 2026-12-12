@@ -1496,14 +1496,23 @@ async fn http_errors_over_the_wire() {
     let e = r.unwrap_err();
     assert_eq!((e.status, e.retry), (Some(429), Retry::After(12)));
     assert_eq!(outcome.upstream_id.as_deref(), Some("req_9"));
-    // A rate limit of 0 fails at once, its `retry-after` notwithstanding.
+    // A rate limit of 0 fails at once, its `retry-after` and `x-should-retry: true` (both sent
+    // with it, live 2026-12-12) notwithstanding.
     let zero = r#"{"type":"error","error":{"type":"rate_limit_error","message":"This request would exceed your organization's rate limit of 0 fast mode input tokens per minute (…)"},"request_id":"req_0"}"#;
-    let (url, _) = serve(vec![(429, vec![("retry-after", "3".into())], zero.into())]).await;
+    let hints = || vec![("retry-after", "3".to_string()), ("x-should-retry", "true".to_string())];
+    let (url, _) = serve(vec![(429, hints(), zero.into())]).await;
     let p = provider_at(&url, None);
     let prepared = p.prepare(&input("claude-opus-5-5", &o, &h), &[], &Blobs::default()).await.unwrap();
     let (r, _, _) = run(&p, &prepared).await;
     let e = r.unwrap_err();
     assert_eq!((e.status, e.retry), (Some(429), Retry::Never));
+    // Otherwise `x-should-retry` wins over the bot's own classification, as in the SDKs.
+    let bad = r#"{"type":"error","error":{"type":"invalid_request_error","message":"try again"},"request_id":"req_1"}"#;
+    let (url, _) = serve(vec![(400, hints(), bad.into())]).await;
+    let p = provider_at(&url, None);
+    let prepared = p.prepare(&input("claude-opus-5-5", &o, &h), &[], &Blobs::default()).await.unwrap();
+    let (r, _, _) = run(&p, &prepared).await;
+    assert_eq!(r.unwrap_err().retry, Retry::After(3));
     // A stream that stops without message_stop is a dropped connection (retried).
     let cut = sse(&[message_start("claude-opus-5-5", json!({"input_tokens": 1, "output_tokens": 1}))]);
     let (url, _) = serve(vec![(200, vec![], cut)]).await;

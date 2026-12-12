@@ -67,7 +67,7 @@ use omni_core::Usage;
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
-use crate::error::{ErrorKind, LlmError, Retry, retry_for_status};
+use crate::error::{ErrorKind, LlmError, Retry, retry_for_status_and_text};
 use crate::openai::wire::{self, Platform, Price, Scale};
 use crate::openrouter::options::{Applied, overlay};
 use crate::provider::{DirectConfig, Provider};
@@ -535,7 +535,7 @@ pub fn error_from_json(err: &Value, status: Option<u16>, retry_after: Option<u64
     let retry = if billing || context {
         Retry::Never
     } else if let Some(s) = status {
-        retry_for_status(s, retry_after)
+        retry_for_status_and_text(s, retry_after, &message)
     } else {
         wire::in_band_retry(code.as_deref(), &message)
     };

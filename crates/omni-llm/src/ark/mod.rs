@@ -55,7 +55,7 @@ use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
 use crate::chatstream::EventParser;
-use crate::error::{ErrorKind, LlmError, Retry, retry_for_status};
+use crate::error::{ErrorKind, LlmError, Retry, retry_for_status_and_text};
 use crate::event::StreamEvent;
 use crate::openrouter::chat::{self, ChunkParser, Flavor};
 use crate::openrouter::options::Applied;
@@ -752,7 +752,7 @@ pub fn error_from_json(err: &Value, http_status: Option<u16>, retry_after: Optio
                 | "ServerOverloaded"
         );
     let retry = if rate_limited {
-        Retry::After(retry_after.unwrap_or(20))
+        crate::error::rate_limit_retry(&message, retry_after)
     } else {
         match code.as_str() {
             "InternalServiceError"
@@ -764,7 +764,7 @@ pub fn error_from_json(err: &Value, http_status: Option<u16>, retry_after: Optio
                 None => Retry::Backoff,
             },
             "" => http_status
-                .map(|s| retry_for_status(s, retry_after))
+                .map(|s| retry_for_status_and_text(s, retry_after, &message))
                 .unwrap_or_else(|| crate::error::transient_or_never(&[Some(message.as_str())])),
             // Quotas, content blocks, invalid requests, auth, unknown models: retrying cannot help.
             _ => Retry::Never,

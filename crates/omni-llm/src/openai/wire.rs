@@ -1118,7 +1118,7 @@ fn code_outputs(item: &Value, files: Option<&Fetcher>) -> Vec<Queued> {
 pub(crate) fn in_band_retry(code: Option<&str>, message: &str) -> Retry {
     let Some(c) = code.map(str::to_ascii_lowercase) else { return crate::error::transient_or_never(&[Some(message)]) };
     if c.contains("rate_limit") || c.contains("rate-limit") {
-        Retry::After(20)
+        crate::error::rate_limit_retry(message, None)
     } else if ["server", "timeout", "overload", "unavailable", "internal"].iter().any(|k| c.contains(k)) {
         Retry::Backoff
     } else {

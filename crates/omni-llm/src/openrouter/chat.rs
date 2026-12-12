@@ -5,7 +5,7 @@ use base64::Engine as _;
 use omni_core::content::{Citation, Part, ReasoningKind, Role, Turn};
 use serde_json::{Map, Value, json};
 
-use crate::error::{ErrorKind, LlmError, Retry, retry_for_status};
+use crate::error::{ErrorKind, LlmError, Retry, retry_for_status_and_text};
 use crate::event::StreamEvent;
 use crate::{BlobLoader, MediaClass, classify_mime};
 
@@ -643,14 +643,14 @@ pub fn error_from_json(err: &Value, http_status: Option<u16>, retry_after: Optio
         || lower.contains("no providers available");
     let retry = match error_type.as_deref() {
         _ if routing_dead_end || money => Retry::Never,
-        Some("rate_limit_exceeded") => Retry::After(retry_after.unwrap_or(20)),
+        Some("rate_limit_exceeded") => crate::error::rate_limit_retry(&err.to_string(), retry_after),
         Some("server" | "unmapped" | "provider_unavailable" | "provider_overloaded" | "timeout") => match retry_after {
             Some(s) => Retry::After(s),
             None => Retry::Backoff,
         },
         Some(_) => Retry::Never,
         // No type and no status (an in-band error of the Responses API, …): only what says it can pass.
-        None => status.map(|s| retry_for_status(s, retry_after)).unwrap_or_else(|| {
+        None => status.map(|s| retry_for_status_and_text(s, retry_after, &err.to_string())).unwrap_or_else(|| {
             crate::error::transient_or_never(&[err.get("code").and_then(Value::as_str), Some(message.as_str())])
         }),
     };

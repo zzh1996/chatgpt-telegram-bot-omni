@@ -191,8 +191,12 @@ pub fn about_money(text: &str) -> bool {
         .any(|k| t.contains(k))
 }
 
-/// [`transient`] over several texts (code, type, message), else `Never`.
+/// [`transient`] over several texts (code, type, message), else `Never`; also
+/// `Never` when one of them names a zero limit ([`zero_limit`]).
 pub fn transient_or_never(texts: &[Option<&str>]) -> Retry {
+    if texts.iter().flatten().any(|t| zero_limit(t)) {
+        return Retry::Never;
+    }
     texts.iter().flatten().find_map(|t| transient(t)).unwrap_or(Retry::Never)
 }
 
@@ -200,7 +204,8 @@ pub fn transient_or_never(texts: &[Option<&str>]) -> Retry {
 /// input tokens per minute` (Anthropic), `limit: 0` (Google's quota errors),
 /// `Limit 0, Used 0` (OpenAI's rate-limit errors). A zero limit is a quota the
 /// account does not have at all, so waiting cannot help: such an error is not
-/// retried automatically (owner, 2026-12-12); the 🔁 Retry button stays.
+/// retried automatically (owner, 2026-12-12), not even when the server says
+/// `x-should-retry: true` (Anthropic does); the 🔁 Retry button stays.
 pub fn zero_limit(text: &str) -> bool {
     let text = text.to_ascii_lowercase();
     let mut rest = text.as_str();
@@ -241,7 +246,9 @@ pub fn rate_limit_retry(message: &str, retry_after: Option<u64>) -> Retry {
     if zero_limit(message) { Retry::Never } else { Retry::After(retry_after.unwrap_or(20)) }
 }
 
-/// Retry classification for HTTP statuses (used when no canonical error type is available).
+/// Retry classification for HTTP statuses (used when no canonical error type
+/// is available), for an error without a text, such as a failed download;
+/// errors with one use [`retry_for_status_and_text`].
 pub fn retry_for_status(status: u16, retry_after: Option<u64>) -> Retry {
     match status {
         408 | 409 | 425 | 500 | 502 | 503 | 504 | 520..=529 => match retry_after {
@@ -250,6 +257,15 @@ pub fn retry_for_status(status: u16, retry_after: Option<u64>) -> Retry {
         },
         429 => Retry::After(retry_after.unwrap_or(20)),
         _ => Retry::Never,
+    }
+}
+
+/// [`retry_for_status`] for an error with a text (its message, or the body):
+/// a 429 whose text names a zero limit is never retried ([`rate_limit_retry`]).
+pub fn retry_for_status_and_text(status: u16, retry_after: Option<u64>, text: &str) -> Retry {
+    match status {
+        429 => rate_limit_retry(text, retry_after),
+        s => retry_for_status(s, retry_after),
     }
 }
 
@@ -361,6 +377,13 @@ mod retry_tests {
         }
         assert_eq!(rate_limit_retry("rate limited", Some(7)), Retry::After(7));
         assert_eq!(rate_limit_retry("rate limited", None), Retry::After(20));
+        // The generic rules: by status with the error's text, and by the text alone.
+        assert_eq!(retry_for_status_and_text(429, Some(7), fast), Retry::Never);
+        assert_eq!(retry_for_status_and_text(429, Some(7), "rate limited"), Retry::After(7));
+        assert_eq!(retry_for_status_and_text(503, None, fast), Retry::Backoff);
+        assert_eq!(retry_for_status_and_text(400, Some(7), "rate limited"), Retry::Never);
+        assert_eq!(transient_or_never(&[Some("rate_limit_exceeded"), Some(fast)]), Retry::Never);
+        assert_eq!(transient_or_never(&[Some("rate_limit_exceeded"), Some("slow down")]), Retry::After(20));
     }
 }
 

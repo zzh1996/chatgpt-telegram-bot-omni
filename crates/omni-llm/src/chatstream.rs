@@ -116,7 +116,7 @@ pub fn http_error(status: u16, retry_after: Option<u64>, text: &str, map_error: 
         Err(_) => {
             let mut le = LlmError::new(
                 ErrorKind::Http,
-                crate::error::retry_for_status(status, retry_after),
+                crate::error::retry_for_status_and_text(status, retry_after, text),
                 format!("HTTP {status}"),
             );
             le.status = Some(status);
@@ -171,10 +171,11 @@ pub async fn run_with<P: EventParser>(
         let text = resp.text().await.unwrap_or_default();
         observer.body_text(&text);
         let mut err = http_error(status, retry_after, &text, map_error);
-        // The server's explicit hint wins, as in the official SDKs.
+        // The server's explicit hint wins, as in the official SDKs, except over a
+        // zero limit (`error::zero_limit`; Anthropic marks even those retryable).
         match should_retry {
             Some(false) => err.retry = Retry::Never,
-            Some(true) if err.retry == Retry::Never => {
+            Some(true) if err.retry == Retry::Never && !crate::error::zero_limit(&text) => {
                 err.retry = retry_after.map_or(Retry::Backoff, Retry::After);
             }
             _ => {}
@@ -322,5 +323,19 @@ mod tests {
         let soon = http_date_in("Fri, 01 Jan 2100 00:00:00 GMT").unwrap();
         assert!(soon > 2_000_000_000, "{soon}");
         assert_eq!(retry_hints(&h(&[("retry-after", "soon")])), (None, None));
+    }
+
+    #[test]
+    fn plain_text_errors_by_status_and_text() {
+        fn mapper(_: &Value, status: Option<u16>, _: Option<u64>, kind: ErrorKind) -> LlmError {
+            LlmError { status, ..LlmError::new(kind, Retry::Backoff, "JSON") }
+        }
+        let e = http_error(429, Some(5), "Too Many Requests", mapper);
+        assert_eq!((e.retry, e.message.as_str()), (Retry::After(5), "HTTP 429"));
+        assert_eq!(e.details, Some(Value::String("Too Many Requests".into())));
+        // A limit of 0 never passes by itself.
+        assert_eq!(http_error(429, Some(5), "rate limit: 0 requests per minute", mapper).retry, Retry::Never);
+        assert_eq!(http_error(502, None, "<html>Bad Gateway</html>", mapper).retry, Retry::Backoff);
+        assert_eq!(http_error(429, Some(5), "{}", mapper).message, "JSON");
     }
 }

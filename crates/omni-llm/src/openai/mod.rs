@@ -1068,7 +1068,7 @@ pub fn error_from_json(err: &Value, status: Option<u16>, retry_after: Option<u64
         Retry::Never
     } else if is(&["rate_limit_exceeded", "slow_down"]) || status == Some(429) {
         // Rate limits, ramp-up limits, Flex "Resource Unavailable" (not charged).
-        Retry::After(retry_after.unwrap_or(20))
+        crate::error::rate_limit_retry(&message, retry_after)
     } else if let Some(s) = status {
         retry_for_status(s, retry_after)
     } else {

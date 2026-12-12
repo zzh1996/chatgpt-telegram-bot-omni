@@ -670,6 +670,14 @@ fn errors() {
         r#"{"error":{"type":"rate_limit_reached_error","message":"Your account request reached TPD rate limit"}}"#,
     );
     assert_eq!(e.retry, Retry::Never, "a daily limit resets tomorrow");
+    let e = http(
+        429,
+        Some(7),
+        r#"{"error":{"type":"rate_limit_reached_error","message":"Your account request reached RPM rate limit, current:1, limit:0"}}"#,
+    );
+    assert_eq!(e.retry, Retry::Never, "a limit of 0 never passes by itself");
+    let e = http(429, Some(7), r#"{"error":{"type":"something_new","message":"limit: 0"}}"#);
+    assert_eq!(e.retry, Retry::Never, "unknown type: by HTTP status and the message");
     let e = http(429, None, r#"{"error":{"type":"exceeded_current_quota_error","message":"balance"}}"#);
     assert_eq!(e.retry, Retry::Never);
     let e = http(404, None, r#"{"error":{"type":"resource_not_found_error","message":"model not found"}}"#);

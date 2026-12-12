@@ -40,7 +40,7 @@ use omni_core::content::{Part, Role, Turn};
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
-use crate::error::{ErrorKind, LlmError, Retry, retry_for_status};
+use crate::error::{ErrorKind, LlmError, Retry, retry_for_status_and_text};
 use crate::event::StreamEvent;
 use crate::openrouter::chat::ChunkParser;
 use crate::openrouter::options::{Applied, overlay};
@@ -738,9 +738,11 @@ pub fn error_from_json(err: &Value, http_status: Option<u16>, retry_after: Optio
     let ty = str_of("type").filter(|t| *t != "error").or_else(|| str_of("code")).unwrap_or("");
     let message = str_of("message").unwrap_or("(no message)").to_string();
     let retry = match ty {
-        // Rate limits and capacity: wait, then retry. A daily token limit (TPD) only resets tomorrow.
+        // Rate limits and capacity: wait, then retry. A daily token limit (TPD) only resets
+        // tomorrow, and a limit of 0 never.
         "rate_limit_reached_error" if message.contains("TPD") => Retry::Never,
-        "engine_overloaded_error" | "rate_limit_reached_error" => Retry::After(retry_after.unwrap_or(20)),
+        "rate_limit_reached_error" => crate::error::rate_limit_retry(&message, retry_after),
+        "engine_overloaded_error" => Retry::After(retry_after.unwrap_or(20)),
         "server_error" | "unexpected_output" | "server_unavailable" | "client_closed_request" => match retry_after {
             Some(s) => Retry::After(s),
             None => Retry::Backoff,
@@ -753,7 +755,7 @@ pub fn error_from_json(err: &Value, http_status: Option<u16>, retry_after: Optio
         | "incorrect_api_key_error"
         | "permission_denied_error"
         | "resource_not_found_error" => Retry::Never,
-        _ => http_status.map(|s| retry_for_status(s, retry_after)).unwrap_or(Retry::Never),
+        _ => http_status.map(|s| retry_for_status_and_text(s, retry_after, &message)).unwrap_or(Retry::Never),
     };
     LlmError {
         kind,

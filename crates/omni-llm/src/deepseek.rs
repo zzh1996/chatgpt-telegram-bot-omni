@@ -58,7 +58,7 @@ use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
 use crate::chatstream::{self, EventParser};
-use crate::error::{ErrorKind, LlmError, Retry, retry_for_status};
+use crate::error::{ErrorKind, LlmError, Retry, retry_for_status_and_text};
 use crate::event::StreamEvent;
 use crate::openrouter::chat::ChunkParser;
 use crate::openrouter::messages;
@@ -946,14 +946,14 @@ impl EventParser for MessagesParser {
 /// Classify DeepSeek's errors (`{"error":{"message","type","param","code"}}`,
 /// also on the Messages endpoint; docs/research/xai_deepseek.md §B9): 400
 /// invalid request, 401 auth, 402 insufficient balance, 422 invalid parameters
-/// are final; 429 (rate or concurrency limit), 500 and 503 are retried.
+/// are final; 429 (rate or concurrency limit; not a limit of 0), 500 and 503
+/// are retried.
 pub fn error_from_json(err: &Value, http_status: Option<u16>, retry_after: Option<u64>, kind: ErrorKind) -> LlmError {
     let message = err.get("message").and_then(Value::as_str).unwrap_or("(no message)").to_string();
     let lower = message.to_ascii_lowercase();
     let overflow = ["maximum context length", "context length", "context window"].iter().any(|k| lower.contains(k));
     let retry = match http_status {
-        Some(429) => Retry::After(retry_after.unwrap_or(20)),
-        Some(s) => retry_for_status(s, retry_after),
+        Some(s) => retry_for_status_and_text(s, retry_after, &message),
         // In-band: the documented case is the wait for generation timing out; others
         // only when they say they can pass.
         None => match crate::error::transient_or_never(&[
@@ -1626,6 +1626,11 @@ mod tests {
             Retry::After(20)
         );
         assert_eq!(chatstream::http_error(429, Some(45), &body("busy"), error_from_json).retry, Retry::After(45));
+        // A limit of 0 (worded as on other platforms) never passes by itself.
+        assert_eq!(
+            chatstream::http_error(429, Some(45), &body("rate limit of 0 requests per minute"), error_from_json).retry,
+            Retry::Never
+        );
         assert_eq!(chatstream::http_error(500, None, &body("Server Error"), error_from_json).retry, Retry::Backoff);
         assert_eq!(
             chatstream::http_error(503, None, &body("Server Overloaded"), error_from_json).retry,
