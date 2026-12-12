@@ -5,8 +5,8 @@
 //! - `max_tokens` counts the **answer only** and defaults to 4096 (silent
 //!   truncation), so it is always sent; the reasoning has its own model limit.
 //!   Ark pre-deducts TPM quota by `prompt + max_tokens`, hence a cap.
-//! - Thinking is on by default at the model's official effort (2.1, Evolving
-//!   and 2.0-code `high`, the other 2.0 models and Character `medium`); the highest effort is `high`
+//! - Thinking is on by default at the model's official effort (2.1 and
+//!   Evolving `high`, 2.0 and Character `medium`); the highest effort is `high`
 //!   (`xhigh`/`max` are accepted and mapped to it).
 //! - Summary-mode models (2.1, Evolving, 2.0-lite-260428) return a summary in
 //!   `reasoning_content` plus the encrypted original in `encrypted_content`;
@@ -14,6 +14,13 @@
 //! - Images default to `detail: "xhigh"` (up to 9 MP). Assistant messages
 //!   carry text only (`content` is a string): media other models generated in
 //!   earlier turns are an error (never dropped quietly).
+//! - Audio goes as `input_audio` (base64 and its format) to the models that
+//!   take it (2.1 Lite, 2.0 Lite / Mini: the ones Ark lists and prices audio
+//!   for), in the formats its guide names (mp3, wav, aac, m4a); it costs the
+//!   audio rates. Other models and other formats are an error before sending
+//!   ([`check_audio`]): Telegram's voice messages are OGG/Opus, which Ark
+//!   refuses (measured 2026-12-12: 400 "audio format 'ogg' is not supported by
+//!   this model"), and the bot does not convert audio.
 //! - Web search (`+s`): Doubao Search through `web_search_options: {}`; the
 //!   model decides whether to search. Ark reports the searches it actually ran
 //!   only as a count (`usage.tool_usage.web_search`), so each becomes a
@@ -42,7 +49,7 @@ use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 use omni_core::Usage;
-use omni_core::content::{ToolCall, Turn};
+use omni_core::content::{Part, Role, ToolCall, Turn};
 use omni_core::usage::CostSource;
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
@@ -52,7 +59,7 @@ use crate::error::{ErrorKind, LlmError, Retry, retry_for_status};
 use crate::event::StreamEvent;
 use crate::openrouter::chat::{self, ChunkParser, Flavor};
 use crate::openrouter::options::Applied;
-use crate::{BlobLoader, CallInput, CallOutcome, EventSink, Observer, Prepared};
+use crate::{BlobLoader, CallInput, CallOutcome, EventSink, MediaClass, Observer, Prepared, classify_mime};
 
 pub const DIALECT: &str = "ark.chat";
 pub const DEFAULT_BASE_URL: &str = "https://ark.cn-beijing.volces.com/api/v3";
@@ -110,7 +117,11 @@ pub struct ModelSpec {
     pub standard: Tiers,
     /// 在线推理（低延迟）: `fast` (empty: not offered).
     pub fast: Tiers,
-    /// 在线推理（低优）: `flex` (empty: not offered).
+    /// 在线推理（低优）: `flex` (empty: not offered). Offered only where Ark's
+    /// flex guide (`online-inference-flex`, "支持模型") lists the model: the
+    /// price page also has flex prices for 2.1 Pro and 2.0 Mini, but 2.1 Pro
+    /// 260915 refuses `service_tier: "flex"` (measured 2026-12-12: 400
+    /// `InvalidParameter.UnsupportedParameter`).
     pub flex: Tiers,
     /// The default `reasoning_effort` (Ark's thinking guide: 2.1 and Evolving
     /// `high`, the top level; 2.0 and character `medium`).
@@ -118,10 +129,11 @@ pub struct ModelSpec {
 }
 
 const PRO_21: Tiers = &[(1024, r(6.0, 1.2, 30.0))];
-const SEED_20_PRO: Tiers = &[(32, r(3.2, 0.64, 16.0)), (128, r(4.8, 0.96, 24.0)), (256, r(9.6, 1.92, 48.0))];
 
 /// Limits from the Ark model list, 2026-11-11 (docs/research/doubao.md §1.1);
-/// prices from docs.volcengine.com `ark/model-pricing`, 2026-11-13. The tier
+/// prices from docs.volcengine.com `ark/model-pricing`, 2026-11-13; the
+/// models in service and flex checked again 2026-12-12 (2.0 Pro ends service
+/// on 2027-01-22 and 2.0 Code ended on 2026-11-24: not in the table). The tier
 /// a response reports (`service_tier`) is the one billed ("实际计费以响应回显档位为准").
 pub const MODELS: &[ModelSpec] = &[
     ModelSpec {
@@ -140,7 +152,7 @@ pub const MODELS: &[ModelSpec] = &[
         max_answer: 262_144,
         standard: PRO_21,
         fast: &[],
-        flex: &[(1024, r(3.0, 1.2, 15.0))],
+        flex: &[],
     },
     ModelSpec {
         prefix: "doubao-seed-2-1-lite",
@@ -196,29 +208,7 @@ pub const MODELS: &[ModelSpec] = &[
             (128, ra(0.8, 0.16, 8.0, 12.0, 2.4)),
             (256, ra(1.6, 0.32, 16.0, 24.0, 4.8)),
         ],
-        flex: &[
-            (32, ra(0.1, 0.04, 1.0, 1.5, 0.6)),
-            (128, ra(0.2, 0.08, 2.0, 3.0, 1.2)),
-            (256, ra(0.4, 0.16, 4.0, 6.0, 2.4)),
-        ],
-    },
-    ModelSpec {
-        prefix: "doubao-seed-2-0-pro",
-        effort: "medium",
-        context: 262_144,
-        max_answer: 131_072,
-        standard: SEED_20_PRO,
-        fast: &[(32, r(9.6, 1.92, 48.0)), (128, r(14.4, 2.88, 72.0)), (256, r(28.8, 5.76, 144.0))],
-        flex: &[(32, r(1.6, 0.64, 8.0)), (128, r(2.4, 0.96, 12.0)), (256, r(4.8, 1.92, 24.0))],
-    },
-    ModelSpec {
-        prefix: "doubao-seed-2-0-code",
-        // Volcengine's agent/coding go-live guide: `reasoning_effort` high or above (D78).
-        effort: "high",
-        context: 262_144,
-        max_answer: 131_072,
-        standard: SEED_20_PRO,
-        fast: &[],
+        // Priced, but not on the flex guide's list.
         flex: &[],
     },
     ModelSpec {
@@ -234,6 +224,49 @@ pub const MODELS: &[ModelSpec] = &[
 
 pub fn model_spec(model: &str) -> Option<&'static ModelSpec> {
     MODELS.iter().filter(|m| model.starts_with(m.prefix)).max_by_key(|m| m.prefix.len())
+}
+
+/// The audio formats of Ark's audio guide (`audio-understanding` "音频格式说明",
+/// 2026-12-12), as Chat `input_audio.format`.
+const AUDIO_FORMATS: &[&str] = &["mp3", "wav", "aac", "m4a"];
+
+/// Ark lists audio input ("音频理解能力") for exactly the models it prices
+/// audio for (2.1 Lite, 2.0 Lite and Mini).
+fn takes_audio(spec: &ModelSpec) -> bool {
+    spec.standard.iter().any(|(_, r)| r.audio.is_some())
+}
+
+/// Audio in the conversation that `model` or Ark cannot take is an error
+/// before anything is sent: a model without audio input, or a format Ark's
+/// guide does not name (Telegram's voice messages are OGG/Opus: a 400,
+/// measured 2026-12-12). The bot does not convert audio. Models outside the
+/// table are checked for the format only.
+fn check_audio(model: &str, history: &[Turn]) -> Result<(), LlmError> {
+    let user_parts = history.iter().filter(|t| t.role == Role::User).flat_map(|t| &t.parts);
+    for part in user_parts {
+        let Part::File { blob, filename, .. } = part else { continue };
+        if classify_mime(&blob.mime, filename.as_deref()) != MediaClass::Audio {
+            continue;
+        }
+        let name = filename.as_deref().unwrap_or("audio");
+        if model_spec(model).is_some_and(|s| !takes_audio(s)) {
+            let takers: Vec<&str> = MODELS.iter().filter(|s| takes_audio(s)).map(|s| s.prefix).collect();
+            return Err(LlmError::request(format!(
+                "`{model}` does not take audio input on Volcengine Ark ({name}, {}): only {} do",
+                blob.mime,
+                takers.join(", ")
+            )));
+        }
+        let format = chat::audio_format(&blob.mime, filename.as_deref());
+        if !AUDIO_FORMATS.contains(&format.as_str()) {
+            return Err(LlmError::request(format!(
+                "`{model}` takes MP3, WAV, AAC or M4A audio on Volcengine Ark, not {} ({name}); the bot does not \
+                 convert it: send the audio as an MP3, WAV, AAC or M4A file",
+                blob.mime
+            )));
+        }
+    }
+    Ok(())
 }
 
 fn replay(p: &Value) -> Value {
@@ -259,6 +292,11 @@ fn card(s: &'static ModelSpec) -> crate::card::ModelCard {
     c.caps(&ArkCaps(Some(s)));
     c.row(TOOLS, "+s", "Doubao search (web_search_options)");
     c.row(INPUT, "images", "detail xhigh (up to 9 MP)");
+    c.row(
+        INPUT,
+        "audio",
+        if takes_audio(s) { "MP3, WAV, AAC or M4A (not OGG, so not voice messages)" } else { "not taken" },
+    );
     let rates = |r: &Rates| {
         let mut parts = vec![format!("input {}", card::cny(r.input)), format!("cached {}", card::cny(r.cached))];
         if let Some((a, ac)) = r.audio {
@@ -365,6 +403,7 @@ impl Ark {
         let caps = ArkCaps(model_spec(input.model));
         crate::request::validate(input.model, &req, &caps).map_err(LlmError::request)?;
         let level_note = crate::request::resolve_reasoning(input.model, &mut req, &caps).map_err(LlmError::request)?;
+        check_audio(input.model, input.history)?;
         let (messages, mut notes) =
             chat::convert_history_with(input.history, input.model, None, blobs, &FLAVOR).await?;
         notes.notes.splice(0..0, level_note);
@@ -707,6 +746,7 @@ pub fn error_from_json(err: &Value, http_status: Option<u16>, retry_after: Optio
         || matches!(
             code.as_str(),
             "AccountRateLimitExceeded"
+                | "APIAccountRpmRateLimitExceeded"
                 | "ModelAccountConcurrentRequestsLimitExceeded"
                 | "RequestBurstTooFast"
                 | "ServerOverloaded"
@@ -749,8 +789,12 @@ mod tests {
         use crate::request::RouteCaps;
         let tiers = |m: &str| ArkCaps(model_spec(m)).tiers();
         assert_eq!(tiers("doubao-seed-2-1-lite-260915"), ["flex", "fast"]);
-        assert_eq!(tiers("doubao-seed-2-1-pro-260915"), ["flex"]);
-        assert!(tiers("doubao-seed-2-0-code-260215").is_empty());
+        assert_eq!(tiers("doubao-seed-2-1-turbo-260628"), ["flex", "fast"]);
+        assert_eq!(tiers("doubao-seed-2-0-lite-260428"), ["flex", "fast"]);
+        // Flex only where Ark's flex guide lists the model: 2.1 Pro 260915
+        // refuses it (a 400, measured), 2.0 Mini is priced but not listed.
+        assert!(tiers("doubao-seed-2-1-pro-260915").is_empty());
+        assert_eq!(tiers("doubao-seed-2-0-mini-260428"), ["fast"]);
         assert!(tiers("doubao-seed-evolving-261015").is_empty());
         assert!(tiers("not-in-the-table").is_empty());
     }
@@ -760,6 +804,10 @@ mod tests {
         assert_eq!(model_spec("doubao-seed-2-1-pro-260915").unwrap().prefix, "doubao-seed-2-1-pro");
         assert_eq!(model_spec("doubao-seed-2-0-mini-260428").unwrap().max_answer, 131_072);
         assert!(model_spec("doubao-1.5-pro-32k").is_none());
+        // Out of service (2.0 Code since 2026-11-24) or ending within three
+        // months (2.0 Pro on 2027-01-22): not in the table.
+        assert!(model_spec("doubao-seed-2-0-pro-260215").is_none());
+        assert!(model_spec("doubao-seed-2-0-code-preview-260215").is_none());
     }
 
     #[test]
@@ -774,10 +822,12 @@ mod tests {
         let c = estimate_cost("doubao-seed-2-1-pro-260915", &u, None, 7.0).unwrap();
         assert!((c - 9.0 / 7.0).abs() < 1e-9);
         assert!((estimate_cost("doubao-seed-2-1-pro-260915", &u, Some("default"), 7.0).unwrap() - c).abs() < 1e-12);
-        // Flex: half on input and output (3 + 1.5 CNY); no fast tier on 2.1 Pro.
-        let flex = estimate_cost("doubao-seed-2-1-pro-260915", &u, Some("flex"), 7.0).unwrap();
-        assert!((flex - 4.5 / 7.0).abs() < 1e-9, "{flex}");
+        // No flex and no fast tier on 2.1 Pro: no price, no estimate.
+        assert!(estimate_cost("doubao-seed-2-1-pro-260915", &u, Some("flex"), 7.0).is_none());
         assert!(estimate_cost("doubao-seed-2-1-pro-260915", &u, Some("fast"), 7.0).is_none());
+        // 2.1 Lite flex: half on input and output (0.4 + 0.135 CNY).
+        let flex = estimate_cost("doubao-seed-2-1-lite-260915", &u, Some("flex"), 7.0).unwrap();
+        assert!((flex - 0.535 / 7.0).abs() < 1e-9, "{flex}");
     }
 
     /// Prices by input length (K = 1,024, the whole prompt, cache hits included)
@@ -792,14 +842,19 @@ mod tests {
         };
         let cny = |model: &str, u: &Usage, tier: Option<&str>| estimate_cost(model, u, tier, 1.0).unwrap();
         let near = |a: f64, b: f64| (a - b).abs() < 1e-9;
-        // 2.0 Pro: [0, 32K] 3.2/0.64/16, (32K, 128K] 4.8/0.96/24, (128K, 256K] 9.6/1.92/48.
-        let pro = "doubao-seed-2-0-pro-260215";
-        assert!(near(cny(pro, &usage(32_768, 0), None), (32_768.0 * 3.2) / 1e6 + 16.0));
-        assert!(near(cny(pro, &usage(32_769, 0), None), (32_769.0 * 4.8) / 1e6 + 24.0));
-        assert!(near(cny(pro, &usage(200_000, 150_000), None), (50_000.0 * 9.6 + 150_000.0 * 1.92) / 1e6 + 48.0));
-        // Fast 3×, flex: half, cache hits at the standard price.
-        assert!(near(cny(pro, &usage(10_000, 0), Some("fast")), 10_000.0 * 9.6 / 1e6 + 48.0));
-        assert!(near(cny(pro, &usage(10_000, 5_000), Some("flex")), (5_000.0 * 1.6 + 5_000.0 * 0.64) / 1e6 + 8.0));
+        // 2.0 Lite: [0, 32K] 0.6/0.12/3.6, (32K, 128K] 0.9/0.18/5.4, (128K, 256K] 1.8/0.36/10.8.
+        let lite = "doubao-seed-2-0-lite-260428";
+        assert!(near(cny(lite, &usage(32_768, 0), None), (32_768.0 * 0.6) / 1e6 + 3.6));
+        assert!(near(cny(lite, &usage(32_769, 0), None), (32_769.0 * 0.9) / 1e6 + 5.4));
+        assert!(near(cny(lite, &usage(200_000, 150_000), None), (50_000.0 * 1.8 + 150_000.0 * 0.36) / 1e6 + 10.8));
+        // Fast 2×, flex: half, cache hits at the standard price.
+        assert!(near(cny(lite, &usage(10_000, 0), Some("fast")), 10_000.0 * 1.2 / 1e6 + 7.2));
+        assert!(near(cny(lite, &usage(10_000, 5_000), Some("flex")), (5_000.0 * 0.3 + 5_000.0 * 0.12) / 1e6 + 1.8));
+        assert!(near(cny(lite, &usage(100_000, 0), Some("flex")), 100_000.0 * 0.45 / 1e6 + 2.7));
+        // 2.0 Mini: the same tiers, (32K, 128K] 0.4/0.08/4; fast 2×.
+        let mini = "doubao-seed-2-0-mini-260428";
+        assert!(near(cny(mini, &usage(100_000, 0), None), 100_000.0 * 0.4 / 1e6 + 4.0));
+        assert!(near(cny(mini, &usage(100_000, 0), Some("fast")), 100_000.0 * 0.8 / 1e6 + 8.0));
         // Character: (32K, 128K] 1.2/0.16/6.
         assert!(near(cny("doubao-seed-character-260628", &usage(40_000, 0), None), 40_000.0 * 1.2 / 1e6 + 6.0));
         // Single-tier models: 2.1 Turbo fast 6/1.2/30.
@@ -831,24 +886,43 @@ mod tests {
     /// The tier a response reports is the one billed.
     #[test]
     fn the_tier_used_is_billed() {
+        // 2.1 Lite (served at flex when asked, measured 2026-12-12): 1M in, 100K out.
+        const LITE: &str = "doubao-seed-2-1-lite-260915";
         let mut c = chunk(json!({"content": "hi"}), Some("stop"), 1_000_000, 100_000, None);
+        c["model"] = json!(LITE);
         c["service_tier"] = json!("flex");
-        let mut p = ChatParser::new(MODEL, &json!({"service_tier": "flex"}), 7.0);
+        let mut p = ChatParser::new(LITE, &json!({"service_tier": "flex"}), 7.0);
         let evs = p.event(None, &c).unwrap();
         let u = evs.iter().find_map(|e| if let StreamEvent::Usage(u) = e { Some(u) } else { None }).unwrap();
-        assert!((u.cost_usd.unwrap() - 4.5 / 7.0).abs() < 1e-9);
+        assert!((u.cost_usd.unwrap() - 0.535 / 7.0).abs() < 1e-9);
         // Asked for flex, served at the default tier: the default price.
         c["service_tier"] = json!("default");
-        let mut p = ChatParser::new(MODEL, &json!({"service_tier": "flex"}), 7.0);
+        let mut p = ChatParser::new(LITE, &json!({"service_tier": "flex"}), 7.0);
         let evs = p.event(None, &c).unwrap();
         let u = evs.iter().find_map(|e| if let StreamEvent::Usage(u) = e { Some(u) } else { None }).unwrap();
-        assert!((u.cost_usd.unwrap() - 9.0 / 7.0).abs() < 1e-9);
+        assert!((u.cost_usd.unwrap() - 1.07 / 7.0).abs() < 1e-9);
     }
 
     #[test]
     fn errors_are_classified() {
         let e = error_from_json(
             &json!({"code": "RateLimitExceeded.EndpointTPMExceeded", "message": "x"}),
+            Some(429),
+            None,
+            ErrorKind::Http,
+        );
+        assert!(matches!(e.retry, Retry::After(20)));
+        // The account's RPM limit for an API (429), like the other rate limits.
+        let e = error_from_json(
+            &json!({"code": "APIAccountRpmRateLimitExceeded", "message": "The RPM limit for the API on your account has been exceeded"}),
+            Some(429),
+            Some(7),
+            ErrorKind::Http,
+        );
+        assert!(matches!(e.retry, Retry::After(7)));
+        assert_eq!(e.error_type.as_deref(), Some("APIAccountRpmRateLimitExceeded"));
+        let e = error_from_json(
+            &json!({"code": "APIAccountRpmRateLimitExceeded", "message": "x"}),
             Some(429),
             None,
             ErrorKind::Http,
@@ -1157,6 +1231,90 @@ mod tests {
         let p = ark().prepare_chat(&CallInput { history: &history, ..input }, &[], &NoBlobs).await.unwrap();
         assert!(p.warnings.is_empty(), "{:?}", p.warnings);
         assert_eq!(p.body["messages"][1], json!({"role": "assistant", "content": "画好了"}));
+    }
+
+    /// Audio goes as Chat `input_audio` to the models that take it (2.1 Lite,
+    /// 2.0 Lite and Mini) in Ark's formats; a voice message (Telegram's
+    /// OGG/Opus, a 400 on Ark), other formats and other models are errors
+    /// before sending.
+    #[tokio::test]
+    async fn audio_goes_to_the_audio_models_in_arks_formats() {
+        struct Bytes;
+        impl BlobLoader for Bytes {
+            fn load<'a>(&'a self, _r: &'a omni_core::BlobRef) -> crate::BoxFuture<'a, anyhow::Result<Vec<u8>>> {
+                Box::pin(async { Ok(b"ID3-audio".to_vec()) })
+            }
+        }
+        let turn = |mime: &str, name: &str| {
+            let blob = omni_core::BlobRef::for_bytes(name.as_bytes(), mime);
+            vec![Turn {
+                role: Role::User,
+                origin: omni_core::Origin::Live,
+                parts: vec![Part::File { blob, filename: Some(name.into()), generated: false }],
+                native: None,
+            }]
+        };
+        let prepare = |model: &'static str, history: Vec<Turn>| async move {
+            let input = CallInput {
+                model,
+                options: &[],
+                history: &history,
+                session_id: None,
+                user: None,
+                known_context: None,
+                max_tokens_override: None,
+            };
+            ark().prepare_chat(&input, &[], &Bytes).await
+        };
+        let audio_models =
+            ["doubao-seed-2-1-lite-260915", "doubao-seed-2-0-lite-260428", "doubao-seed-2-0-mini-260428"];
+        for model in audio_models {
+            let p = prepare(model, turn("audio/mpeg", "song.mp3")).await.unwrap();
+            assert_eq!(
+                p.body["messages"][0]["content"],
+                json!([{"type": "input_audio", "input_audio": {"data": crate::provider::b64(b"ID3-audio"), "format": "mp3"}}]),
+                "{model}"
+            );
+            for (mime, name, format) in
+                [("audio/wav", "a.wav", "wav"), ("audio/aac", "a.aac", "aac"), ("audio/x-m4a", "a.m4a", "m4a")]
+            {
+                let p = prepare(model, turn(mime, name)).await.unwrap();
+                assert_eq!(p.body["messages"][0]["content"][0]["input_audio"]["format"], format, "{model} {mime}");
+            }
+            // A voice message: OGG, which Ark refuses; the bot does not convert it.
+            let e = prepare(model, turn("audio/ogg", "voice.ogg")).await.unwrap_err();
+            assert_eq!(
+                e.message,
+                format!(
+                    "`{model}` takes MP3, WAV, AAC or M4A audio on Volcengine Ark, not audio/ogg (voice.ogg); the bot \
+                     does not convert it: send the audio as an MP3, WAV, AAC or M4A file"
+                )
+            );
+            assert_eq!(e.kind, ErrorKind::Request);
+            let e = prepare(model, turn("audio/flac", "a.flac")).await.unwrap_err();
+            assert!(e.message.contains("not audio/flac (a.flac)"), "{}", e.message);
+        }
+        // The models without audio input say so, whatever the format.
+        for model in ["doubao-seed-2-1-pro-260915", "doubao-seed-evolving", "doubao-seed-2-1-turbo-260628"] {
+            for (mime, name) in [("audio/mpeg", "song.mp3"), ("audio/ogg", "voice.ogg")] {
+                let e = prepare(model, turn(mime, name)).await.unwrap_err();
+                assert_eq!(
+                    e.message,
+                    format!(
+                        "`{model}` does not take audio input on Volcengine Ark ({name}, {mime}): only \
+                         doubao-seed-2-1-lite, doubao-seed-2-0-lite, doubao-seed-2-0-mini do"
+                    )
+                );
+            }
+        }
+        // A model outside the table: Ark decides whether it takes audio, but not in OGG.
+        assert!(prepare("doubao-seed-3-0-pro-270101", turn("audio/mpeg", "song.mp3")).await.is_ok());
+        assert!(prepare("doubao-seed-3-0-pro-270101", turn("audio/ogg", "voice.ogg")).await.is_err());
+        // An earlier voice message in the conversation counts too.
+        let mut history = turn("audio/ogg", "voice.ogg");
+        history.push(Turn::assistant_text("好的"));
+        history.push(Turn::user_text("继续"));
+        assert!(prepare("doubao-seed-2-1-lite-260915", history).await.unwrap_err().message.contains("voice.ogg"));
     }
 
     /// One HTTP exchange on a local port: the base URL and a handle yielding the JSON body sent.

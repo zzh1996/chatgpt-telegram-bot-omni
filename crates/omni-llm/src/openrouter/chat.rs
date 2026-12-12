@@ -27,7 +27,8 @@ fn data_url(mime: &str, bytes: &[u8]) -> String {
     format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes))
 }
 
-fn audio_format(mime: &str, filename: Option<&str>) -> String {
+/// The `input_audio.format` sent for an audio file (also what Ark checks it against).
+pub(crate) fn audio_format(mime: &str, filename: Option<&str>) -> String {
     let ext = filename.and_then(|f| f.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()));
     match mime {
         "audio/mpeg" | "audio/mp3" => "mp3".into(),
