@@ -14,6 +14,7 @@ use grammers_mtsender::{
 use grammers_session::Session as _;
 use grammers_session::types::{PeerId, PeerInfo, PeerKind, PeerRef};
 use grammers_tl_types as tl;
+use parking_lot::RwLock;
 use rusqlite::params;
 use tracing::{info, warn};
 
@@ -42,10 +43,51 @@ impl RetryPolicy for Policy {
     }
 }
 
+/// What the bot's own user says about it: read at startup and when Telegram
+/// says that user changed.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SelfInfo {
+    /// Every username `/cmd@name` may name this bot by ([`usernames_of`]).
+    pub usernames: Vec<String>,
+}
+
+impl SelfInfo {
+    /// `None` for `userEmpty`, which says nothing.
+    pub fn of(user: &tl::enums::User) -> Option<SelfInfo> {
+        match user {
+            tl::enums::User::User(u) => Some(SelfInfo {
+                usernames: usernames_of(u.username.as_deref(), u.usernames.as_deref().unwrap_or_default()),
+            }),
+            tl::enums::User::Empty(_) => None,
+        }
+    }
+}
+
+/// Every username a user goes by: the main one (`username`) and the active ones
+/// listed in `usernames` (collectible usernames, and the secondary username a
+/// Premium owner may give a bot, Bot API 10.4). With several usernames Telegram
+/// lists them all, the main one included, in `usernames` and may leave
+/// `username` out (TDLib expects exactly that), so both are read; disabled ones
+/// are not.
+pub fn usernames_of(main: Option<&str>, listed: &[tl::enums::Username]) -> Vec<String> {
+    let active = listed.iter().filter_map(|u| match u {
+        tl::enums::Username::Username(u) if u.active => Some(u.username.as_str()),
+        tl::enums::Username::Username(_) => None,
+    });
+    let mut out: Vec<String> = Vec::new();
+    for name in main.into_iter().chain(active) {
+        if !name.is_empty() && !out.iter().any(|o| o.eq_ignore_ascii_case(name)) {
+            out.push(name.to_string());
+        }
+    }
+    out
+}
+
 pub struct BotConn {
     pub name: String,
     pub user_id: i64,
-    pub username: String,
+    /// The bot's own user as last read.
+    me: RwLock<SelfInfo>,
     pub client: Client,
     pub session: Arc<BotSession>,
     pub gates: Gates,
@@ -89,20 +131,51 @@ impl BotConn {
         if user_id != token_user_id {
             bail!("bot {:?}: session belongs to user {user_id}, token to {token_user_id}", cfg.name);
         }
-        let username = me.username().unwrap_or_default().to_string();
+        let me = SelfInfo::of(&me.raw).unwrap_or_default();
         db.meta_set(&format!("bot:{}:user_id", cfg.name), &user_id.to_string()).await?;
-        info!(bot = %cfg.name, user_id, %username, "connected");
+        info!(bot = %cfg.name, user_id, usernames = ?me.usernames, "connected");
 
         let stream = client
             .stream_updates(updates, UpdatesConfiguration { catch_up: true })
             .await
             .map_err(|e| anyhow::anyhow!("start update stream: {e}"))?;
-        let conn = Arc::new(BotConn { name: cfg.name.clone(), user_id, username, client, session, gates, handle });
+        let me = RwLock::new(me);
+        let conn = Arc::new(BotConn { name: cfg.name.clone(), user_id, me, client, session, gates, handle });
         Ok((conn, stream))
     }
 
     pub fn quit(&self) {
         self.handle.quit();
+    }
+
+    /// Every username `/cmd@name` may name this bot by.
+    pub fn usernames(&self) -> Vec<String> {
+        self.me.read().usernames.clone()
+    }
+
+    /// Read the bot's own user again and keep what it says, logging what
+    /// changed: a username added or switched off while the bot runs.
+    pub async fn reread_self(&self) -> Result<SelfInfo, InvocationError> {
+        let user = fetch_self(&self.client).await?;
+        let Some(new) = SelfInfo::of(&user) else { return Ok(self.me.read().clone()) };
+        let old = std::mem::replace(&mut *self.me.write(), new.clone());
+        if old.usernames != new.usernames {
+            info!(bot = %self.name, usernames = ?new.usernames, "the bot's usernames changed");
+        }
+        Ok(new)
+    }
+
+    /// [`Self::reread_self`] in the background, for the update loop (which
+    /// never waits on the network): Telegram said the bot's own user changed
+    /// (`updateUser`, `updateUserName`). Whether it tells a bot about itself
+    /// this way is not verified; a restart reads the user anyway.
+    pub fn reread_self_soon(self: &Arc<Self>) {
+        let bot = self.clone();
+        tokio::spawn(async move {
+            if let Err(e) = bot.reread_self().await {
+                warn!(bot = %bot.name, error = %e, "re-reading the bot's own user failed");
+            }
+        });
     }
 
     pub async fn invoke<R: tl::RemoteCall>(&self, req: &R) -> Result<R::Return, InvocationError> {
@@ -194,6 +267,13 @@ impl BotConn {
     }
 }
 
+/// The bot's own user (`users.getUsers([inputUserSelf])`), without grammers'
+/// `get_me`, which panics on an unexpected answer.
+async fn fetch_self(client: &Client) -> Result<tl::enums::User, InvocationError> {
+    let mut users = client.invoke(&tl::functions::users::GetUsers { id: vec![tl::enums::InputUser::UserSelf] }).await?;
+    users.pop().ok_or(InvocationError::Dropped("users.getUsers returned no user"))
+}
+
 async fn reset_session_if_token_changed(db: &Db, bot: &str, token_user_id: i64) -> Result<()> {
     let key = format!("bot:{bot}:user_id");
     let Some(prev) = db.meta_get(&key).await? else { return Ok(()) };
@@ -212,4 +292,100 @@ async fn reset_session_if_token_changed(db: &Db, bot: &str, token_user_id: i64) 
         Ok(())
     })
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn name(username: &str, active: bool, editable: bool) -> tl::enums::Username {
+        tl::types::Username { editable, active, deletable: false, expired: false, username: username.into() }.into()
+    }
+
+    /// A bot's own user as `users.getUsers` returns it, with what these tests vary.
+    fn bot_user(username: Option<&str>, usernames: Option<Vec<tl::enums::Username>>) -> tl::enums::User {
+        tl::types::User {
+            is_self: true,
+            contact: false,
+            mutual_contact: false,
+            deleted: false,
+            bot: true,
+            bot_chat_history: true,
+            bot_nochats: false,
+            verified: false,
+            restricted: false,
+            min: false,
+            bot_inline_geo: false,
+            support: false,
+            scam: false,
+            apply_min_photo: false,
+            fake: false,
+            bot_attach_menu: false,
+            premium: false,
+            attach_menu_enabled: false,
+            bot_can_edit: false,
+            close_friend: false,
+            stories_hidden: false,
+            stories_unavailable: false,
+            contact_require_premium: false,
+            bot_business: false,
+            bot_has_main_app: false,
+            bot_forum_view: false,
+            bot_forum_can_manage_topics: false,
+            bot_can_manage_bots: false,
+            bot_guestchat: false,
+            bot_guard: false,
+            bot_forum_sidebar: false,
+            id: 42,
+            access_hash: Some(1),
+            first_name: Some("Omni".into()),
+            last_name: None,
+            username: username.map(str::to_string),
+            phone: None,
+            photo: None,
+            status: None,
+            bot_info_version: Some(1),
+            restriction_reason: None,
+            bot_inline_placeholder: None,
+            lang_code: None,
+            emoji_status: None,
+            usernames,
+            stories_max_id: None,
+            color: None,
+            profile_color: None,
+            bot_active_users: None,
+            bot_verification_icon: None,
+            send_paid_messages_stars: None,
+            linked_community_id: None,
+        }
+        .into()
+    }
+
+    #[test]
+    fn usernames_main_and_active_extra_ones() {
+        // Only the main username.
+        assert_eq!(usernames_of(Some("OmniBot"), &[]), ["OmniBot"]);
+        // Several: all of them listed, the main one (editable) included, `username` left out;
+        // a username switched off does not count.
+        let listed = [
+            name("OmniBot", true, true),
+            name("omni_agent", true, false),
+            name("omni", false, false),
+            name("o_ai", true, false),
+        ];
+        assert_eq!(usernames_of(None, &listed), ["OmniBot", "omni_agent", "o_ai"]);
+        // Both given: each name once, whatever its case.
+        assert_eq!(usernames_of(Some("omnibot"), &listed), ["omnibot", "omni_agent", "o_ai"]);
+        assert_eq!(usernames_of(None, &[]), Vec::<String>::new());
+        assert_eq!(usernames_of(Some(""), &[]), Vec::<String>::new());
+    }
+
+    #[test]
+    fn self_info_of_the_bots_user() {
+        let one = SelfInfo::of(&bot_user(Some("OmniBot"), None)).unwrap();
+        assert_eq!(one, SelfInfo { usernames: vec!["OmniBot".into()] });
+        let two = SelfInfo::of(&bot_user(None, Some(vec![name("OmniBot", true, true), name("omni_ai", true, false)])));
+        assert_eq!(two, Some(SelfInfo { usernames: vec!["OmniBot".into(), "omni_ai".into()] }));
+        assert_eq!(SelfInfo::of(&tl::types::UserEmpty { id: 42 }.into()), None);
+    }
 }

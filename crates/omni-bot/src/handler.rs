@@ -71,7 +71,7 @@ async fn handle(app: Arc<App>, id: i64) -> Result<()> {
         let kind = kind_of(&app, &bot, &ib).await;
         // Commands decide themselves (queries are answered everywhere).
         if let Some(Kind::Command(name)) = &kind {
-            let args = parse_command(&ib.text, &bot.username).map(|(_, a, _)| a.to_string()).unwrap_or_default();
+            let args = parse_command(&ib.text, &bot.usernames()).map(|(_, a, _)| a.to_string()).unwrap_or_default();
             return crate::commands::run(&app, &bot, &ib, name, &args).await;
         }
         // A command this bot does not have: said, like a command's answer (never sent to a model).
@@ -120,7 +120,7 @@ async fn handle(app: Arc<App>, id: i64) -> Result<()> {
 }
 
 async fn kind_of(app: &App, bot: &BotConn, ib: &Inbound) -> Option<Kind> {
-    match crate::intake::slash(&ib.text, &bot.username) {
+    match crate::intake::slash(&ib.text, &bot.usernames()) {
         Some(crate::intake::Slash::Command(name, _, _)) => return Some(Kind::Command(name)),
         Some(s) => return crate::intake::unknown_command(app, &bot.name, ib.chat_id, ib.reply_to_msg_id, s).await,
         None => {}

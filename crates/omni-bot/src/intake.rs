@@ -123,6 +123,15 @@ async fn on_update(app: &Arc<App>, bot: &Arc<BotConn>, update: tl::enums::Update
             return Ok(());
         }
         tl::enums::Update::BotCallbackQuery(q) => return crate::commands::on_callback(app, bot, q).await,
+        // The bot's own user changed (e.g. a username): what `/cmd@name` accepts goes by it.
+        tl::enums::Update::User(u) if u.user_id == bot.user_id => {
+            bot.reread_self_soon();
+            return Ok(());
+        }
+        tl::enums::Update::UserName(u) if u.user_id == bot.user_id => {
+            bot.reread_self_soon();
+            return Ok(());
+        }
         tl::enums::Update::ChannelParticipant(u) => {
             if u.user_id == bot.user_id {
                 let member = matches!(
@@ -287,6 +296,9 @@ async fn remember_peers(app: &App, chat_id: i64, peers: &PeerMap) {
 /// (a clickable `/command`): `/`, 1–32 Latin letters, digits or underscores,
 /// optionally `@botname`, then a space, a line break or the end. Anything else
 /// that starts with `/` is text (`/etc/hosts …`, `/你好`, `/12:30 …`, `/ hi`).
+/// `@botname` may be any of the bot's usernames: a bot can have several
+/// (collectible ones, a secondary one from a Premium owner), and Telegram
+/// offers each of them when people type `@`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Slash {
     /// One of this bot's commands: name, arguments, and whether it was written
@@ -299,8 +311,9 @@ pub enum Slash {
     Elsewhere(String),
 }
 
-/// What a message's leading command is, if it starts with one ([`Slash`]).
-pub fn slash(text: &str, our_username: &str) -> Option<Slash> {
+/// What a message's leading command is, if it starts with one ([`Slash`]);
+/// `ours`: every username of this bot ([`BotConn::usernames`]).
+pub fn slash(text: &str, ours: &[impl AsRef<str>]) -> Option<Slash> {
     let rest = text.strip_prefix('/')?;
     let end = rest.find(|c: char| c.is_whitespace()).unwrap_or(rest.len());
     let (head, args) = rest.split_at(end);
@@ -314,7 +327,7 @@ pub fn slash(text: &str, our_username: &str) -> Option<Slash> {
     }
     let written = format!("/{head}");
     let addressed = match target {
-        Some(t) if !t.eq_ignore_ascii_case(our_username) => return Some(Slash::Elsewhere(written)),
+        Some(t) if !ours.iter().any(|u| t.eq_ignore_ascii_case(u.as_ref())) => return Some(Slash::Elsewhere(written)),
         Some(_) => true,
         None => false,
     };
@@ -331,9 +344,9 @@ pub fn slash(text: &str, our_username: &str) -> Option<Slash> {
 }
 
 /// One of this bot's commands at the very start of a message: (name, arguments,
-/// written as `/cmd@this_bot`).
-pub fn parse_command(text: &str, our_username: &str) -> Option<(String, String, bool)> {
-    match slash(text, our_username)? {
+/// written as `/cmd@this_bot`); `ours`: every username of this bot.
+pub fn parse_command(text: &str, ours: &[impl AsRef<str>]) -> Option<(String, String, bool)> {
+    match slash(text, ours)? {
         Slash::Command(name, args, addressed) => Some((name, args, addressed)),
         Slash::Unknown(..) | Slash::Elsewhere(_) => None,
     }
@@ -367,10 +380,11 @@ fn unknown_for_us(s: Slash, chat_id: i64, replies_to_us: bool) -> Option<Kind> {
 async fn classify(app: &Arc<App>, bot: &Arc<BotConn>, chat_id: i64, m: &tl::types::Message) -> Option<Kind> {
     let text = crate::media::text_of(m);
     let text = text.as_str();
-    if let Some(s @ (Slash::Unknown(..) | Slash::Elsewhere(_))) = slash(text, &bot.username) {
+    let ours = bot.usernames();
+    if let Some(s @ (Slash::Unknown(..) | Slash::Elsewhere(_))) = slash(text, &ours) {
         return unknown_command(app, &bot.name, chat_id, reply_target(m), s).await;
     }
-    if let Some((name, _, addressed)) = parse_command(text, &bot.username) {
+    if let Some((name, _, addressed)) = parse_command(text, &ours) {
         // Every bot answers commands addressed to it or to everyone, like an
         // independent instance; `/m`, `/raw`, `/full`, `/dump`, `/retry`, `/continue`,
         // `/info`, `/prefix` in replies only the bot that owns the replied message.
@@ -456,22 +470,22 @@ mod tests {
 
     #[test]
     fn commands() {
-        assert_eq!(parse_command("/raw", "omnibot"), Some(("raw".into(), "".into(), false)));
-        assert_eq!(parse_command("/m@OmniBot g$ hi", "omnibot"), Some(("m".into(), "g$ hi".into(), true)));
-        assert_eq!(parse_command("/help_options", "omnibot"), Some(("help".into(), "options".into(), false)));
-        assert_eq!(parse_command("/Help_Stats@OmniBot", "omnibot"), Some(("help".into(), "Stats".into(), true)));
-        assert_eq!(parse_command("/help_", "omnibot"), None);
-        assert_eq!(parse_command("/help_zh_options", "omnibot"), Some(("help".into(), "zh_options".into(), false)));
-        assert_eq!(parse_command("/help_zh options", "omnibot"), Some(("help".into(), "zh options".into(), false)));
-        assert_eq!(parse_command("/m@other g$ hi", "omnibot"), None);
-        assert_eq!(parse_command("/usr/bin is", "omnibot"), None);
-        assert_eq!(parse_command("not a command", "omnibot"), None);
+        assert_eq!(parse_command("/raw", &["omnibot"]), Some(("raw".into(), "".into(), false)));
+        assert_eq!(parse_command("/m@OmniBot g$ hi", &["omnibot"]), Some(("m".into(), "g$ hi".into(), true)));
+        assert_eq!(parse_command("/help_options", &["omnibot"]), Some(("help".into(), "options".into(), false)));
+        assert_eq!(parse_command("/Help_Stats@OmniBot", &["omnibot"]), Some(("help".into(), "Stats".into(), true)));
+        assert_eq!(parse_command("/help_", &["omnibot"]), None);
+        assert_eq!(parse_command("/help_zh_options", &["omnibot"]), Some(("help".into(), "zh_options".into(), false)));
+        assert_eq!(parse_command("/help_zh options", &["omnibot"]), Some(("help".into(), "zh options".into(), false)));
+        assert_eq!(parse_command("/m@other g$ hi", &["omnibot"]), None);
+        assert_eq!(parse_command("/usr/bin is", &["omnibot"]), None);
+        assert_eq!(parse_command("not a command", &["omnibot"]), None);
     }
 
     /// What starts with a command (as Telegram shows one) and what is text.
     #[test]
     fn what_looks_like_a_command() {
-        let s = |t: &str| slash(t, "omnibot");
+        let s = |t: &str| slash(t, &["omnibot"]);
         let unknown = |w: &str, at: bool| Some(Slash::Unknown(w.into(), at));
         assert_eq!(s("/info"), Some(Slash::Command("info".into(), "".into(), false)));
         assert_eq!(s("/foo"), unknown("/foo", false));
@@ -500,6 +514,25 @@ mod tests {
             assert_eq!(s(t), None, "{t}");
         }
         assert_eq!(s(&format!("/{}", "a".repeat(33))), None, "longer than Telegram's 32");
+    }
+
+    /// `/cmd@name` is for this bot under any of its usernames, in any case.
+    #[test]
+    fn commands_for_any_of_the_bots_usernames() {
+        let ours = ["OmniBot", "omni_agent", "o_ai"];
+        let s = |t: &str| slash(t, &ours);
+        let ping = |at: bool| Some(Slash::Command("ping".into(), "".into(), at));
+        assert_eq!(s("/ping"), ping(false));
+        assert_eq!(s("/ping@OmniBot"), ping(true));
+        assert_eq!(s("/ping@omni_agent"), ping(true));
+        assert_eq!(s("/ping@OMNI_AGENT"), ping(true));
+        assert_eq!(s("/ping@o_ai"), ping(true));
+        assert_eq!(s("/foo@o_ai"), Some(Slash::Unknown("/foo@o_ai".into(), true)));
+        assert_eq!(s("/ping@other_bot"), Some(Slash::Elsewhere("/ping@other_bot".into())));
+        assert_eq!(s("/ping@omni"), Some(Slash::Elsewhere("/ping@omni".into())), "a prefix of a username is not it");
+        assert_eq!(parse_command("/m@omni_agent g$ hi", &ours), Some(("m".into(), "g$ hi".into(), true)));
+        // Without any username every `/cmd@name` is another bot's.
+        assert_eq!(slash("/ping@OmniBot", &[] as &[&str]), Some(Slash::Elsewhere("/ping@OmniBot".into())));
     }
 
     /// An unknown command is an error where it is meant for this bot, else left alone.
