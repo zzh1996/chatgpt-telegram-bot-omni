@@ -233,12 +233,12 @@ async fn assistant_turn(
                 content.push(json!({"type": "output_text", "text": text}));
             }
             (Part::Image { blob, filename, .. } | Part::File { blob, filename, .. }, Some(IMAGE)) => {
-                let mime = base_mime(&blob.mime);
-                if !matches!(mime.as_str(), "image/png" | "image/jpeg" | "image/jpg") || blob.size > XAI_IMAGE_MAX {
-                    unsent.add(IMAGE, "xAI takes JPEG or PNG images of up to 20 MiB");
+                if !xai_image_type(&base_mime(&blob.mime)) || blob.size > XAI_IMAGE_MAX {
+                    unsent.add(IMAGE, "xAI takes JPEG, PNG, WebP or ICO images of up to 25 MiB");
                     continue;
                 }
-                content.push(image(blob, filename.as_deref(), inp, blobs).await?);
+                let dims = if let Part::Image { dims, .. } = part { *dims } else { None };
+                content.push(image(blob, filename.as_deref(), dims, inp, blobs).await?);
                 c.images += 1;
                 media += 1;
             }
@@ -276,15 +276,15 @@ async fn user_part(
                 content.push(json!({"type": "input_text", "text": text}));
             }
         }
-        Part::Image { blob, filename, .. } => {
-            content.push(image(blob, filename.as_deref(), inp, blobs).await?);
+        Part::Image { blob, filename, dims, .. } => {
+            content.push(image(blob, filename.as_deref(), *dims, inp, blobs).await?);
             c.images += 1;
         }
         Part::File { blob, filename, .. } => {
             let name = filename.clone().unwrap_or_else(|| default_name(&blob.mime));
             match classify_mime(&blob.mime, filename.as_deref()) {
                 MediaClass::Image => {
-                    content.push(image(blob, Some(&name), inp, blobs).await?);
+                    content.push(image(blob, Some(&name), None, inp, blobs).await?);
                     c.images += 1;
                 }
                 MediaClass::Audio => {
@@ -331,12 +331,31 @@ fn default_name(mime: &str) -> String {
     }
 }
 
-/// xAI: images up to 20 MiB (docs.x.ai "Models", image input models).
-const XAI_IMAGE_MAX: u64 = 20 * 1024 * 1024;
+/// xAI: images up to 25 MiB (docs.grok.com image understanding page,
+/// 2026-12-12; live: a 22.5 MiB PNG is taken).
+const XAI_IMAGE_MAX: u64 = 25 * 1024 * 1024;
 
+/// The image types xAI takes: JPEG, PNG, WebP and ICO (same page; live: a
+/// WebP is taken).
+fn xai_image_type(mime: &str) -> bool {
+    matches!(
+        mime,
+        "image/png" | "image/jpeg" | "image/jpg" | "image/webp" | "image/x-icon" | "image/vnd.microsoft.icon"
+    )
+}
+
+/// xAI's smallest image: "both width and height at least 8 pixels, and at
+/// least 512 pixels in total (for example, 16×32 or 23×23)". Checked where
+/// the size is known (photos; documents go as they are).
+fn xai_too_small((w, h): (u32, u32)) -> bool {
+    w < 8 || h < 8 || u64::from(w) * u64::from(h) < 512
+}
+
+/// An `input_image` (`dims`: the pixel size, when known).
 async fn image(
     blob: &BlobRef,
     name: Option<&str>,
+    dims: Option<(u32, u32)>,
     inp: &Inputs<'_>,
     blobs: &dyn BlobLoader,
 ) -> Result<Value, LlmError> {
@@ -352,16 +371,22 @@ async fn image(
                 inp.model
             )));
         }
-        Platform::Xai if !matches!(mime.as_str(), "image/png" | "image/jpeg" | "image/jpg") => {
+        Platform::Xai if !xai_image_type(&mime) => {
             return Err(LlmError::request(format!(
-                "`{}` does not take this image via xAI ({what}): JPEG or PNG only",
+                "`{}` does not take this image via xAI ({what}): JPEG, PNG, WebP or ICO only",
                 inp.model
             )));
         }
         Platform::Xai if blob.size > XAI_IMAGE_MAX => {
             return Err(LlmError::request(format!(
-                "`{}` does not take images over 20 MiB via xAI ({what}, {} bytes)",
+                "`{}` does not take images over 25 MiB via xAI ({what}, {} bytes)",
                 inp.model, blob.size
+            )));
+        }
+        Platform::Xai if let Some((w, h)) = dims.filter(|d| xai_too_small(*d)) => {
+            return Err(LlmError::request(format!(
+                "`{}` does not take images under 8 pixels a side or 512 pixels in all via xAI ({what}, {w}×{h})",
+                inp.model
             )));
         }
         _ => {}
@@ -1716,11 +1741,12 @@ pub(crate) mod tests {
         let zip = file("a.zip", "application/zip", b"PK");
         let heic = photo("image/heic", b"....");
         let webp = photo("image/webp", b"RIFF");
+        let gif = photo("image/gif", b"GIF8");
         let docx = file("a.docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", b"PK");
         let loc = Part::Location { latitude: 1.0, longitude: 2.0, accuracy_m: None, title: None, address: None };
         let yt =
             Part::RemoteMedia { url: "https://youtu.be/x".into(), kind: omni_core::content::RemoteMediaKind::YouTube };
-        let blobs = MemBlobs(vec![ogg.1, mp4.1, zip.1, heic.1, webp.1.clone(), docx.1.clone()]);
+        let blobs = MemBlobs(vec![ogg.1, mp4.1, zip.1, heic.1, webp.1.clone(), gif.1, docx.1.clone()]);
         let err = |p: Part, platform: Platform| {
             let h = vec![user(vec![p])];
             let blobs = &blobs;
@@ -1730,13 +1756,42 @@ pub(crate) mod tests {
         assert!(err(mp4.0, Platform::Xai).await.contains("does not take video via xAI"));
         assert!(err(zip.0.clone(), Platform::OpenAi).await.contains("does not take application/zip files via OpenAI"));
         assert!(err(heic.0, Platform::OpenAi).await.contains("PNG, JPEG, WEBP or non-animated GIF only"));
-        assert!(err(webp.0.clone(), Platform::Xai).await.contains("JPEG or PNG only"));
+        assert!(err(gif.0, Platform::Xai).await.contains("JPEG, PNG, WebP or ICO only"));
         assert!(err(docx.0.clone(), Platform::Xai).await.contains("reads PDF and text-based files"));
         assert!(err(loc, Platform::OpenAi).await.contains("does not take a location via OpenAI"));
         assert!(err(yt, Platform::Xai).await.contains("cannot read remote media via xAI"));
         // The same files are fine where the API takes them.
-        let h = vec![user(vec![webp.0, docx.0])];
+        let h = vec![user(vec![webp.0.clone(), docx.0])];
         assert!(convert_history(&h, &inputs(Platform::OpenAi), &blobs).await.is_ok());
+        assert!(convert_history(&[user(vec![webp.0])], &inputs(Platform::Xai), &blobs).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn xai_images_follow_its_limits() {
+        let ico = photo("image/x-icon", b"\0\0\x01\0");
+        let blobs = MemBlobs(vec![ico.1.clone()]);
+        assert!(convert_history(&[user(vec![ico.0])], &inputs(Platform::Xai), &blobs).await.is_ok());
+        // At least 8 pixels a side and 512 in all, where the size is known.
+        let sized = |w: u32, h: u32| {
+            let b = ico.1.0.clone();
+            user(vec![Part::Image { blob: b, filename: None, generated: false, dims: Some((w, h)), thought: false }])
+        };
+        for (w, h) in [(16, 32), (23, 23), (8, 64)] {
+            assert!(convert_history(&[sized(w, h)], &inputs(Platform::Xai), &blobs).await.is_ok(), "{w}×{h}");
+        }
+        for (w, h) in [(7, 100), (100, 7), (22, 23)] {
+            let e = convert_history(&[sized(w, h)], &inputs(Platform::Xai), &blobs).await.unwrap_err();
+            assert!(e.message.contains("under 8 pixels a side or 512 pixels in all via xAI"), "{}", e.message);
+            assert!(e.message.ends_with(&format!("{w}×{h})")), "{}", e.message);
+        }
+        // OpenAI takes no ICO.
+        assert!(
+            convert_history(&[sized(4, 4)], &inputs(Platform::OpenAi), &blobs)
+                .await
+                .unwrap_err()
+                .message
+                .contains("PNG, JPEG, WEBP or non-animated GIF only")
+        );
     }
 
     #[tokio::test]
@@ -1744,7 +1799,7 @@ pub(crate) mod tests {
         let (pdf, b1) = file("r.pdf", "application/pdf", b"%PDF");
         let (txt, b2) = file("notes.md", "application/octet-stream", b"# hi");
         let (big, _) = {
-            let b = BlobRef { sha256: "0".repeat(64), size: 21 * 1024 * 1024, mime: "image/png".into() };
+            let b = BlobRef { sha256: "0".repeat(64), size: 26 * 1024 * 1024, mime: "image/png".into() };
             (Part::Image { blob: b.clone(), filename: None, generated: false, dims: None, thought: false }, b)
         };
         let blobs = MemBlobs(vec![b1, b2]);
@@ -1758,7 +1813,7 @@ pub(crate) mod tests {
         assert_eq!(content[1]["file_data"], provider::b64(b"# hi"));
         assert!(c.notes.is_empty());
         let e = convert_history(&[user(vec![big])], &inputs(Platform::Xai), &blobs).await.unwrap_err();
-        assert!(e.message.contains("over 20 MiB"), "{}", e.message);
+        assert!(e.message.contains("over 25 MiB"), "{}", e.message);
     }
 
     #[test]

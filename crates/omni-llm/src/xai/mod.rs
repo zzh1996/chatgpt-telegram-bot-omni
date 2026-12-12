@@ -10,7 +10,7 @@
 //!   Other assistant turns are an assistant message with their text and
 //!   their media where xAI takes them (a message's content takes
 //!   `input_image` and `input_file` whatever its role, `openapi.json`):
-//!   JPEG/PNG images, PDF and text files; what it cannot take (video, audio,
+//!   JPEG/PNG/WebP/ICO images, PDF and text files; what it cannot take (video, audio,
 //!   other files) is said in a warning. A broken stream is not recovered
 //!   from a stored copy as on OpenAI: xAI documents `GET
 //!   /v1/responses/{id}` for stored responses, but not that a response whose
@@ -459,7 +459,7 @@ fn card(s: &'static ModelSpec) -> crate::card::ModelCard {
         c.row(REASONING, "earlier turns' reasoning", "kept (encrypted, replayed)");
     }
     c.row(TOOLS, "+i", "Grok Imagine images inside the conversation (edits in replies)");
-    c.row(INPUT, "takes", "JPEG and PNG images (detail high), PDFs and text files");
+    c.row(INPUT, "takes", "JPEG, PNG, WebP and ICO images of up to 25 MiB (detail high), PDFs and text files");
     c.row(INPUT, "audio, video, other documents", "not taken");
     c.row(PRICE, "input", usd_m(s.price.input));
     c.row(PRICE, "cached input", usd_m(s.price.cached));
@@ -983,7 +983,7 @@ mod tests {
     #[tokio::test]
     async fn media_of_other_answers_go_in_the_assistant_message() {
         let (png, png_bytes) = (BlobRef::for_bytes(b"\x89PNG-gen", "image/png"), b"\x89PNG-gen".to_vec());
-        let webp = BlobRef::for_bytes(b"RIFF----WEBPVP8 ", "image/webp");
+        let gif = BlobRef::for_bytes(b"GIF89a", "image/gif");
         let (pdf, pdf_bytes) = (BlobRef::for_bytes(b"%PDF-1.7", "application/pdf"), b"%PDF-1.7".to_vec());
         let video = BlobRef::for_bytes(b"....ftypmp42", "video/mp4");
         let other = Turn {
@@ -992,7 +992,7 @@ mod tests {
             parts: vec![
                 Part::text("Here it is:"),
                 Part::Image { blob: png.clone(), filename: None, generated: true, dims: None, thought: false },
-                Part::Image { blob: webp, filename: None, generated: true, dims: None, thought: false },
+                Part::Image { blob: gif, filename: None, generated: true, dims: None, thought: false },
                 Part::File { blob: pdf.clone(), filename: Some("report.pdf".into()), generated: true },
                 Part::File { blob: video, filename: Some("v.mp4".into()), generated: true },
                 Part::text("Enjoy."),
@@ -1000,7 +1000,7 @@ mod tests {
             native: None,
         };
         let blobs = MemBlobs(vec![(png, png_bytes), (pdf, pdf_bytes)]);
-        // What xAI cannot take (a WebP image, a video) refuses the request, every reason said.
+        // What xAI cannot take (a GIF image, a video) refuses the request, every reason said.
         let history = vec![Turn::user_text("draw"), other.clone(), Turn::user_text("now blue")];
         let input = CallInput {
             model: "grok-4.7",
@@ -1014,8 +1014,8 @@ mod tests {
         let e = xai().prepare(&input, &[], &blobs).await.unwrap_err();
         assert_eq!(
             e.message,
-            "1 image from earlier answers cannot be sent: xAI takes JPEG or PNG images of up to 20 MiB; 1 video from \
-             earlier answers cannot be sent: xAI takes no video input"
+            "1 image from earlier answers cannot be sent: xAI takes JPEG, PNG, WebP or ICO images of up to 25 MiB; 1 \
+             video from earlier answers cannot be sent: xAI takes no video input"
         );
         // What it takes goes in the assistant message, in order.
         let taken = Turn {
