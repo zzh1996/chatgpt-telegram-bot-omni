@@ -588,20 +588,23 @@ fn thousands(n: u64) -> String {
 
 /// Classify Anthropic's error objects (`{"type", "message", "details"?}`; the
 /// whole body is kept as details by the caller). Retried: rate limits (after
-/// `retry-after`, at least 20 s without it), overload, internal errors and
-/// timeouts. Never retried: invalid requests (spend limits you set included),
-/// authentication, billing, permission, unknown resources, oversized
-/// requests, and the monthly spend-cap 429 (`enforced_spend_limit_reached`,
-/// which fails until the next month). Unknown types: by HTTP status, else
-/// (in-band) retried with backoff.
+/// `retry-after`, at least 20 s without it; ramp limits too), overload,
+/// internal errors and timeouts. Never retried: invalid requests (spend limits
+/// you set included), authentication, billing, permission, unknown resources,
+/// oversized requests, the spend-limit 429s (`enforced_spend_limit_reached`,
+/// the tier's monthly cap, which fails until the next month;
+/// `contract_spend_limit_reached`, the contract's limit) and a rate limit of 0
+/// (a quota the organization does not have, such as Opus 5 fast mode without
+/// access: [`crate::error::zero_limit`]). Unknown types: by HTTP status, else
+/// (in-band) only what says it can pass.
 pub fn error_from_json(err: &Value, http_status: Option<u16>, retry_after: Option<u64>, kind: ErrorKind) -> LlmError {
     let ty = err.get("type").and_then(Value::as_str).unwrap_or("");
     let message = err.get("message").and_then(Value::as_str).unwrap_or("(no message)").to_string();
     let code = err.pointer("/details/error_code").and_then(Value::as_str);
     let after_or_backoff = || retry_after.map_or(Retry::Backoff, Retry::After);
     let retry = match ty {
-        "rate_limit_error" if code == Some("enforced_spend_limit_reached") => Retry::Never,
-        "rate_limit_error" => Retry::After(retry_after.unwrap_or(20)),
+        _ if matches!(code, Some("enforced_spend_limit_reached" | "contract_spend_limit_reached")) => Retry::Never,
+        "rate_limit_error" => crate::error::rate_limit_retry(&message, retry_after),
         "overloaded_error" | "api_error" | "timeout_error" | "conflict_error" => after_or_backoff(),
         "invalid_request_error"
         | "authentication_error"

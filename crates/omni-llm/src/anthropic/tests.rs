@@ -219,17 +219,10 @@ async fn defaults_are_the_official_ones() {
         prep_ok("claude-sonnet-4-6", &[]).await.notes,
         ["reasoning effort is medium by default, not the highest (max); add +h for the highest"]
     );
-    // 4.5 generation: no thinking unless asked (the API's default); +h the largest valid budget.
-    let p = prep_ok("claude-opus-4-5", &[]).await;
-    assert_eq!(p.body["max_tokens"], 64_000);
-    assert_eq!(p.body["thinking"], json!({"type": "disabled"}));
-    assert_eq!(p.notes, ["reasoning is off by default (the highest level is high); add +h for the highest"]);
-    let p = prep_ok("claude-opus-4-5", &["h"]).await;
-    assert_eq!(p.body["thinking"], json!({"type": "enabled", "budget_tokens": 63_999}));
-    assert_eq!(p.body["output_config"], json!({"effort": "high"}));
-    assert_eq!(p.settings, vec!["effort high", "thinking budget 63999"]);
+    // Haiku 4.5: no thinking unless asked (the API's default); +h the largest valid budget.
     for model in ["claude-haiku-4-5", "claude-haiku-4-5-20251001"] {
         let p = prep_ok(model, &[]).await;
+        assert_eq!(p.body["max_tokens"], 64_000, "{model}");
         assert_eq!(p.body["thinking"], json!({"type": "disabled"}), "{model}");
         assert_eq!(p.notes, ["reasoning is off by default; add +h to think with the largest budget"]);
         assert!(p.body.get("context_management").is_none(), "{model}: needs thinking on");
@@ -271,8 +264,6 @@ async fn effort_and_thinking_options() {
 
     let e = prep_err("claude-opus-4-6", &["e=xhigh"]).await;
     assert!(e.contains("levels: max, high, medium, low"), "{e}");
-    let e = prep_err("claude-opus-4-5", &["e=max"]).await;
-    assert!(e.contains("levels: high, medium, low"), "{e}");
     let e = prep_err("claude-haiku-4-5", &["e=high"]).await;
     assert!(e.contains("has no reasoning effort levels"), "{e}");
 
@@ -293,25 +284,21 @@ async fn effort_and_thinking_options() {
         assert!(p.body.get("output_config").is_none(), "{model}");
         assert_eq!(p.settings, vec!["thinking off"]);
     }
-    // Opus 4.5: effort composes with the largest budget.
-    let p = prep_ok("claude-opus-4-5", &["e=low"]).await;
-    assert_eq!(p.body["thinking"], json!({"type": "enabled", "budget_tokens": 63_999}));
-    assert_eq!(p.body["output_config"], json!({"effort": "low"}));
 }
 
 #[tokio::test]
 async fn thinking_budget_option() {
     let p = prep_ok("claude-haiku-4-5", &["budget=20000"]).await;
     assert_eq!(p.body["thinking"], json!({"type": "enabled", "budget_tokens": 20_000}));
+    assert!(p.body.get("output_config").is_none(), "a budget alone: no effort level");
     assert_eq!(p.settings, vec!["thinking budget 20000"]);
-    // Models that keep earlier thinking by themselves get no strategy.
-    assert!(prep_ok("claude-opus-4-5", &["h"]).await.body.get("context_management").is_none());
-    // Opus 4.5 keeps its (highest) effort alongside the budget.
-    let p = prep_ok("claude-opus-4-5", &["budget=8000"]).await;
-    assert_eq!(p.body["output_config"], json!({"effort": "high"}));
-    // Deprecated but still accepted on 4.6.
+    // Deprecated but still accepted on 4.6, without an effort level.
     let p = prep_ok("claude-sonnet-4-6", &["budget=4096"]).await;
     assert_eq!(p.body["thinking"], json!({"type": "enabled", "budget_tokens": 4096}));
+    assert!(p.body.get("output_config").is_none());
+    assert_eq!(p.settings, vec!["thinking budget 4096"]);
+    // Models that keep earlier thinking by themselves get no strategy.
+    assert!(p.body.get("context_management").is_none());
     assert!(prep_err("claude-haiku-4-5", &["budget=500"]).await.contains("at least 1024"));
     assert!(prep_err("claude-haiku-4-5", &["budget=64000"]).await.contains("below max_tokens (64000)"));
     for model in ["claude-opus-5-5", "claude-opus-4-8", "claude-sonnet-5-5", "claude-haiku-5-5"] {
@@ -345,11 +332,14 @@ async fn fast_mode_and_tiers() {
     assert!(betas("claude-opus-5-5", &p.body).is_empty(), "GA on Opus 5.5");
     let p = prep_ok("claude-fable-5-2", &["tier=fast"]).await;
     assert!(betas("claude-fable-5-2", &p.body).is_empty());
-    for model in ["claude-opus-5", "claude-opus-4-8"] {
-        let p = prep_ok(model, &["tier=fast"]).await;
-        assert_eq!(betas(model, &p.body), vec![FAST_MODE_BETA], "{model}");
-        assert!(p.applied.iter().any(|a| a.patch == json!({"anthropic-beta": "fast-mode-2026-02-01"})));
-    }
+    // Opus 5: a research preview behind the beta header (our organization has no quota for it
+    // yet; the 429 that says so is not retried, see `http_errors_are_classified`).
+    let p = prep_ok("claude-opus-5", &["tier=fast"]).await;
+    assert_eq!(betas("claude-opus-5", &p.body), vec![FAST_MODE_BETA]);
+    assert!(p.applied.iter().any(|a| a.patch == json!({"anthropic-beta": "fast-mode-2026-02-01"})));
+    // Opus 4.8's fast mode was removed on 2026-11-30: `speed` is a 400 there now.
+    let e = prep_err("claude-opus-4-8", &["tier=fast"]).await;
+    assert!(e.contains("has no service tiers"), "{e}");
     // The platform defaults change nothing.
     for t in ["tier=auto", "tier=default"] {
         let p = prep_ok("claude-opus-5-5", &[t]).await;
@@ -384,31 +374,26 @@ async fn server_tools_at_their_current_versions() {
     // With dynamic-filtering web search or fetch it is free: no marker.
     let p = prep_ok("claude-haiku-5-5", &["cs"]).await;
     assert!(!p.settings.iter().any(|s| s == "+ code execution"), "{:?}", p.settings);
-    // The basic web tools (4.5 generation) do not make it free.
+    // The basic web tools (Haiku 4.5) do not make it free.
     let p = prep_ok("claude-haiku-4-5", &["cs"]).await;
     assert_eq!(p.settings.last().map(String::as_str), Some("+ code execution"), "{:?}", p.settings);
-    // Before Claude 4.6: the basic web tools, and interleaved thinking with a manual budget.
-    let p = prep_ok("claude-opus-4-5", &["suh"]).await;
+    // Before Claude 4.6: the basic web tools. Haiku 4.5 has no interleaved thinking: thinking
+    // with tools sends only the header that keeps earlier thinking.
+    let p = prep_ok("claude-haiku-4-5", &["suh"]).await;
     assert_eq!(
         p.body["tools"],
         json!([{"type": "web_search_20250305", "name": "web_search"},
                {"type": "web_fetch_20250910", "name": "web_fetch", "citations": {"enabled": true}}])
     );
-    assert_eq!(betas("claude-opus-4-5", &p.body), vec![INTERLEAVED_THINKING_BETA]);
-    assert_eq!(
-        p.settings,
-        vec!["effort high", "thinking budget 63999", "interleaved thinking", "web search", "URL fetching"]
-    );
-    let p = prep_ok("claude-opus-4-5", &["s", "e=none"]).await;
-    assert!(betas("claude-opus-4-5", &p.body).is_empty(), "no manual thinking, no interleaving header");
-    let p = prep_ok("claude-haiku-4-5", &["s"]).await;
-    assert!(betas("claude-haiku-4-5", &p.body).is_empty(), "Haiku 4.5 has no interleaved thinking");
-    // Adaptive thinking interleaves on its own.
+    assert_eq!(betas("claude-haiku-4-5", &p.body), vec![CONTEXT_MANAGEMENT_BETA]);
+    assert_eq!(p.settings, vec!["thinking budget 63999", "web search", "URL fetching"]);
+    // Adaptive thinking interleaves on its own; a manual budget on Sonnet 4.6 needs the header.
     assert!(betas("claude-sonnet-4-6", &prep_ok("claude-sonnet-4-6", &["s"]).await.body).is_empty());
-    assert_eq!(
-        betas("claude-sonnet-4-6", &prep_ok("claude-sonnet-4-6", &["s", "budget=9000"]).await.body),
-        vec![INTERLEAVED_THINKING_BETA]
-    );
+    let p = prep_ok("claude-sonnet-4-6", &["s", "budget=9000"]).await;
+    assert_eq!(betas("claude-sonnet-4-6", &p.body), vec![INTERLEAVED_THINKING_BETA]);
+    assert_eq!(p.settings, vec!["thinking budget 9000", "interleaved thinking", "web search"]);
+    let p = prep_ok("claude-sonnet-4-6", &["s", "e=none"]).await;
+    assert!(betas("claude-sonnet-4-6", &p.body).is_empty(), "no manual thinking, no interleaving header");
 }
 
 #[tokio::test]
@@ -421,6 +406,11 @@ async fn unknown_models_are_not_supported() {
         );
     }
     assert!(!provider().knows("claude-opus-6") && provider().knows("claude-opus-5-5"));
+    // Opus 4.5 retires on 2027-01-22, within three months: no longer in the table.
+    for id in ["claude-opus-4-5", "claude-opus-4-5-20251101"] {
+        assert!(!provider().knows(id), "{id}");
+        assert!(prep_err(id, &[]).await.contains("is not in the bot's Anthropic model table"), "{id}");
+    }
 }
 
 #[tokio::test]
@@ -1209,6 +1199,23 @@ fn http_errors_are_classified() {
     let e = http(429, None, cap);
     assert_eq!(e.retry, Retry::Never);
     assert_eq!(e.error_type.as_deref(), Some("enforced_spend_limit_reached"));
+    // The contract's spend limit: not retried either.
+    let coded = |code: &str| {
+        format!(
+            r#"{{"type":"error","error":{{"type":"rate_limit_error","message":"m","details":{{"error_code":"{code}"}}}},"request_id":"req_1"}}"#
+        )
+    };
+    let e = http(429, Some(30), &coded("contract_spend_limit_reached"));
+    assert_eq!((e.retry, e.error_type.as_deref()), (Retry::Never, Some("contract_spend_limit_reached")));
+    // A ramp limit passes: after its `retry-after`.
+    assert_eq!(http(429, Some(30), &coded("ramp_limit_exceeded")).retry, Retry::After(30));
+    // A rate limit of 0 never passes by itself (live 2026-12-12: Opus 5 fast mode without access).
+    let zero = err(
+        "rate_limit_error",
+        "This request would exceed your organization's rate limit of 0 fast mode input tokens per minute (…)",
+    );
+    let e = http(429, Some(60), &zero);
+    assert_eq!((e.retry, e.error_type.as_deref()), (Retry::Never, Some("rate_limit_error")));
     assert_eq!(http(529, None, &err("overloaded_error", "Overloaded")).retry, Retry::Backoff);
     assert_eq!(http(529, Some(30), &err("overloaded_error", "Overloaded")).retry, Retry::After(30));
     assert_eq!(http(500, None, &err("api_error", "Internal server error")).retry, Retry::Backoff);
@@ -1489,10 +1496,19 @@ async fn http_errors_over_the_wire() {
     let e = r.unwrap_err();
     assert_eq!((e.status, e.retry), (Some(429), Retry::After(12)));
     assert_eq!(outcome.upstream_id.as_deref(), Some("req_9"));
+    // A rate limit of 0 fails at once, its `retry-after` notwithstanding.
+    let zero = r#"{"type":"error","error":{"type":"rate_limit_error","message":"This request would exceed your organization's rate limit of 0 fast mode input tokens per minute (…)"},"request_id":"req_0"}"#;
+    let (url, _) = serve(vec![(429, vec![("retry-after", "3".into())], zero.into())]).await;
+    let p = provider_at(&url, None);
+    let prepared = p.prepare(&input("claude-opus-5-5", &o, &h), &[], &Blobs::default()).await.unwrap();
+    let (r, _, _) = run(&p, &prepared).await;
+    let e = r.unwrap_err();
+    assert_eq!((e.status, e.retry), (Some(429), Retry::Never));
     // A stream that stops without message_stop is a dropped connection (retried).
     let cut = sse(&[message_start("claude-opus-5-5", json!({"input_tokens": 1, "output_tokens": 1}))]);
     let (url, _) = serve(vec![(200, vec![], cut)]).await;
     let p = provider_at(&url, None);
+    let prepared = p.prepare(&input("claude-opus-5-5", &o, &h), &[], &Blobs::default()).await.unwrap();
     let (r, _, _) = run(&p, &prepared).await;
     let e = r.unwrap_err();
     assert_eq!((e.kind, e.retry), (ErrorKind::Network, Retry::Backoff));

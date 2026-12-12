@@ -10,19 +10,18 @@
 //!   is rejected (replayed turns only hold documents inside web-fetch results,
 //!   which stay accepted) and user text blocks may not carry citations (the
 //!   bot sends none). `anthropic-beta` only for features that still need one:
-//!   `fast-mode-2026-02-01` (fast mode on Opus 5 and Opus 4.8) and
+//!   `fast-mode-2026-02-01` (fast mode on Opus 5, a research preview) and
 //!   `interleaved-thinking-2025-05-14` (thinking between tool calls with a
-//!   manual budget on Opus 4.5, Sonnet 4.5, Sonnet 4.6). Both are listed in
-//!   `applied` (/info).
-//! - **Thinking** (D3, the highest the model offers): adaptive thinking with
-//!   `output_config.effort` at the model's top level, `thinking.display:
-//!   "summarized"` where the default `omitted` would hide the thinking; on
-//!   budget-only models (the 4.5 generation) the largest valid budget
-//!   (`max_tokens - 1`), plus `effort: high` on Opus 4.5. `e=` takes the
+//!   manual budget on Sonnet 4.6). Both are listed in `applied` (/info).
+//! - **Thinking** (D78, the level Anthropic recommends): adaptive thinking
+//!   with `output_config.effort` at the model's recommended level,
+//!   `thinking.display: "summarized"` where the default `omitted` would hide
+//!   the thinking; on the budget-only model (Haiku 4.5) no thinking unless
+//!   asked, `+h` the largest valid budget (`max_tokens - 1`). `e=` takes the
 //!   model's documented levels; `e=none` sends `disabled`, or `between_tools`
 //!   on Sonnet 5.5 (its documented thinking-off setting), and is an error on
 //!   Fable/Mythos 5.x and Opus 5.5. `budget=` only where manual thinking is
-//!   accepted (4.5 generation; deprecated on Opus/Sonnet 4.6).
+//!   accepted (Haiku 4.5; deprecated on Opus/Sonnet 4.6).
 //! - **`max_tokens`** (required): the automatic budget (A2) from the model's
 //!   context and max output.
 //! - **Tools** (only when asked): `s` web search, `u` web fetch, `c` code
@@ -252,7 +251,7 @@ impl RouteCaps for Caps {
     fn default_effort(&self) -> Option<String> {
         self.0.map(|s| s.effort.to_string())
     }
-    /// Budget thinking (Opus 4.5, Haiku 4.5): `+h` the largest budget, `+l` the smallest.
+    /// Budget thinking (Haiku 4.5): `+h` the largest budget, `+l` the smallest.
     fn budget_range(&self) -> Option<(u64, u64)> {
         self.0.filter(|s| s.thinking == Thinking::Budget).map(|_| (self.1.saturating_sub(1), MIN_BUDGET))
     }
@@ -334,17 +333,10 @@ fn plan_thinking(
             }
             Off::Never => return Err(format!("`{model}` cannot turn reasoning off (e=none) via {NAME}")),
         },
+        // Effort levels go with adaptive thinking (the budget model has none).
         (Some(e), _) => {
-            if spec.is_some_and(|s| s.thinking == Thinking::Budget) {
-                // Opus 4.5: effort composes with the (largest) thinking budget.
-                let n = largest_budget()?;
-                p.thinking = Some(json!({"type": "enabled", "budget_tokens": n}));
-                p.described.push(format!("effort {e}"));
-                p.described.push(format!("thinking budget {n}"));
-            } else {
-                p.thinking = Some(summarized(json!({"type": "adaptive"})));
-                p.described.push(format!("effort {e}"));
-            }
+            p.thinking = Some(summarized(json!({"type": "adaptive"})));
+            p.described.push(format!("effort {e}"));
             p.effort = Some(e.to_string());
         }
         (None, Some(n)) => {
@@ -354,11 +346,6 @@ fn plan_thinking(
             }
             check_budget(n)?;
             p.thinking = Some(summarized(json!({"type": "enabled", "budget_tokens": n})));
-            // Opus 4.5: the effort (its highest by default) composes with the budget.
-            if let Some(e) = spec.filter(|s| s.thinking == Thinking::Budget).and_then(|s| s.efforts.first()) {
-                p.effort = Some(e.to_string());
-                p.described.push(format!("effort {e}"));
-            }
             p.described.push(format!("thinking budget {n}"));
         }
         (None, None) => match spec {

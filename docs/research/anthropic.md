@@ -2,6 +2,8 @@
 
 Research date: 2026-11-11. Every claim comes from live docs fetched that day: the raw Markdown of platform.claude.com/docs (`*.md` URLs), OpenRouter docs and OpenAPI specs, and the public OpenRouter `GET /api/v1/models` and `/endpoints` JSON. Citations are reference-style links (`[name]`), defined at the bottom. **UNVERIFIED** marks anything the docs don't state outright (inferences, behavior nobody tested live). No request was sent to either API.
 
+Updated 2026-12-12: §12 has the changes since, with the owner's live results from that day; the places it corrects say so.
+
 ---
 
 ## 0. Takeaways for the Rust bot
@@ -44,7 +46,7 @@ Research date: 2026-11-11. Every claim comes from live docs fetched that day: th
 | Sonnet 5 `claude-sonnet-5` | 1M | 128K | adaptive | ✔ | 400 | 400 | high | low…max | ✗ | ✗ |
 | Opus 4.8 / 4.7 | 1M | 128K | **off** | ✔ | 400 | 400 | high | low…max | ✗ | ✗ |
 | Opus 4.6 / Sonnet 4.6 | 1M | 128K | off | ✔ | deprecated (works) | 400 | high | low/med/high/max (no xhigh) | ✗ | ✗ |
-| Opus 4.5, Sonnet 4.5 (retires 2026-11-30), Haiku 4.5 | 200K | 64K | off | ✔ | required for thinking | 400 (`adaptive` also 400) | Opus 4.5 high; others n/a | Opus 4.5 low/med/high only | ✗ | ✗ |
+| Opus 4.5 (retires 2027-01-22, §12), Sonnet 4.5 (retired 2026-11-30), Haiku 4.5 | 200K | 64K | off | ✔ | required for thinking | 400 (`adaptive` also 400) | Opus 4.5 high; others n/a | Opus 4.5 low/med/high only | ✗ | ✗ |
 
 Sources: config table [thinking]; output limits [thinking]; context [ctxwin]; defaults and levels [effort], [models]; prefix-check and account rules [preserved]; Sonnet 4.5 deprecation [create].
 - **Prices (USD/MTok in/out, cache read):** Fable 5.2 $8/$40, $0.20. Opus 5.5 $4/$20, $0.20 (0.05×). Sonnet 5.5 $2/$10, $0.10 (0.05×). Haiku 5.5 $0.10/$0.50 for prompts ≤100K and $0.50/$2.50 above. Opus 4.5–4.8 and Opus 5: $5/$25. Sonnet 4.6: $3/$15. Haiku 4.5: $1/$5 ([pricing]).
@@ -71,7 +73,7 @@ Sources: config table [thinking]; output limits [thinking]; context [ctxwin]; de
 | `container` | string id or `{id?, skills?[]}` | Reuses a code-execution container | [create], [codeexec] |
 | `service_tier` | `"auto"`\|`"standard_only"` | **Legacy.** Priority Tier is no longer sold, and isn't supported on Fable 5.2/5.1, Mythos 5.x, Opus 5.5/5, Sonnet 5.5/5 or Haiku 5.5 (Fable 5 is supported) | [create], [tiers] |
 | `inference_geo` | `"global"` (default) \| `"us"` | 4.6+ only (400 on older models). `"us"` costs 1.1× on all token types. 1P, CPoAWS and GC-Anthropic only. Response: `usage.inference_geo` | [residency], [pricing] |
-| `speed` | `"standard"`\|`"fast"` | Fast mode on Fable 5.2 ($16/$80), Opus 5.5 ($8/$40), Opus 5/4.8 (research preview, needs `fast-mode-2026-02-01`). Response: `usage.speed`. Not available in Batches. Fast mode on Opus 4.8 is removed on 2026-11-30 | [create], [pricing], [relnotes] |
+| `speed` | `"standard"`\|`"fast"` | Fast mode on Fable 5.2 ($16/$80), Opus 5.5 ($8/$40), Opus 5/4.8 (research preview, needs `fast-mode-2026-02-01`). Response: `usage.speed`. Not available in Batches. Fast mode on Opus 4.8 is removed on 2026-11-30 (done: a 400 since, §12) | [create], [pricing], [relnotes] |
 | `diagnostics` | `{previous_message_id: "msg_…"\|null}` | GA. Response `diagnostics.cache_miss_reason` | [create], [relnotes] |
 | `temperature`/`top_p`/`top_k` | `2023-06-01` only | See 1.6 | [mig1021] |
 | **Beta-only:** `context_management`, `mcp_servers`, `fallbacks`, `fallback_credit_token`, `thread`, `compaction`, deprecated `output_format` | | §1.8 | [beta-create] |
@@ -121,7 +123,7 @@ Sources: config table [thinking]; output limits [thinking]; context [ctxwin]; de
 | Context editing | `context-management-2025-06-27` (`clear_tool_uses_20250919`, `clear_thinking_20251015`) | beta ([ctxedit]) |
 | Compaction | `compact-2026-01-12` (`context_management.edits:[{type:"compact_20260112"}]`, default trigger 150K) / `compact-2026-09-04` (on-demand `compaction` param) | beta ([compaction-threshold], [compaction]) |
 | Server-side refusal fallback | `server-side-fallback-2026-07-01` (`fallbacks:"default"` or ≤3 models) | beta, Claude API + GC-Anthropic ([refusals]) |
-| Fast mode Opus 5 / 4.8 | `fast-mode-2026-02-01` | Opus 5.5 / Fable 5.2 don't need it ([relnotes]) |
+| Fast mode Opus 5 / 4.8 | `fast-mode-2026-02-01` | Opus 5.5 / Fable 5.2 don't need it ([relnotes]). Opus 4.8's was removed on 2026-11-30 (§12) |
 | Task budgets | `task-budgets-2026-03-13` | beta |
 | Advisor tool | `advisor-tool-2026-03-01` | beta ([advisor]) |
 | MCP connector | `mcp-client-2025-11-20` / `mcp-client-2026-09-15` | beta ([tool-ref]) |
@@ -169,10 +171,10 @@ Sonnet 5 and earlier 4.x models → any 5.x model keeps the reasoning; the rever
 
 The prefix check runs on Fable 5.2, Mythos 5.2, Fable 5.1, Mythos 5.1, Opus 5.5, Sonnet 5.5 and Haiku 5.5. It compares top-level `system`, `tools`, and every message before the block, byte-equal by value (JSON key order doesn't matter). Parameters such as `effort`, `max_tokens`, `thinking.display`, `tool_choice`, `metadata` and `cache_control` aren't part of the prefix ([preserved]).
 
-| Outcome when `prefix_mismatch_behavior` is unset | Account created ≥ 2026-08-31 | Account created earlier |
+| Outcome when `prefix_mismatch_behavior` is unset (corrected 2026-12-12, §12) | Claude API | Bedrock and Google-managed Vertex |
 |---|---|---|
 | Fable 5.2, Mythos 5.2, Mythos 5.1 | 400 | 400 |
-| Fable 5.1, Opus 5.5, Sonnet 5.5, Haiku 5.5 | 400 | No error (failing blocks reach the model) |
+| Fable 5.1, Opus 5.5, Sonnet 5.5, Haiku 5.5 | Possible 400: a 400, or no error with the failing blocks reaching the model | 400 for accounts/projects that first used Claude there on or after 2026-08-31; earlier ones can get either case |
 
 - **400 text:** ``messages.1.content.0: Invalid `signature` in `thinking` block. The block is bound to a different conversation. Remove the block, or set `thinking.block_binding.prefix_mismatch_behavior` to "drop_block".`` Resending the same body fails every time ([preserved], [errors]).
 - **Opt-in control** (beta `thinking-binding-controls-2026-08-01`): `thinking.block_binding.prefix_mismatch_behavior: "error"|"drop_block"`, plus a top-level `input_transformations:[{type:"thinking_dropped"|"thinking_mismatch_allowed", path:"messages.3.content.0", reason:"prefix_binding_mismatch"|"model_binding_mismatch"|"organization_binding_mismatch"}]`. When streaming, the array arrives on `message_start`. `drop_block` can raise output tokens. On Sonnet 5.5 and Haiku 5.5, `block_binding` works only with `adaptive` ([preserved]).
@@ -283,7 +285,7 @@ Sources: [tool-ref], [websearch], [webfetch], [codeexec], [advisor], [pricing].
 - **Legacy and PTC blocks:** `code_execution_tool_result{code_execution_result{stdout,stderr,return_code,content[code_execution_output{file_id}]}}`, or `encrypted_code_execution_result{encrypted_stdout,…}` when the code called web search ([create]).
 - **Generated files:** only files at the top level of `$OUTPUT_DIR` are captured as `file_id`s. Download with `GET /v1/files/{file_id}/content`; only generated files are `downloadable:true`. Images, video and audio carry C2PA Content Credentials ([codeexec], [files]).
 - **Inputs:** a `{"type":"container_upload","file_id":"file_…"}` content block. Files are preloaded, so execution time is billed even if the tool isn't called ([codeexec]).
-- **Usage counter mismatch:** the pricing page shows `usage.server_tool_use.code_execution_requests`, but the API reference's `ServerToolUsage` lists only `web_search_requests` and `web_fetch_requests` ([pricing], [create]). **UNVERIFIED** which one is accurate. Parse leniently.
+- **Usage counter mismatch:** the pricing page shows `usage.server_tool_use.code_execution_requests`, but the API reference's `ServerToolUsage` lists only `web_search_requests` and `web_fetch_requests` ([pricing], [create]). **UNVERIFIED** which one is accurate. Parse leniently. *Settled live on 2026-12-12 (§12): there is no `code_execution_requests`; `server_tool_use` holds only `web_search_requests` and `web_fetch_requests`.*
 - **Retention:** containers keep data up to 30 days. Code execution isn't ZDR-eligible ([codeexec]).
 
 ---
@@ -355,7 +357,7 @@ data: {"type":"content_block_start","index":1,"content_block":{"type":"text","te
 - **Server-side fallback:** a `fallback` block is a bare start/stop pair at the model boundary. `message_start.model` may name the fallback model ([refusals]).
 - **Mid-stream error event:** `event: error` / `data: {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}`. The HTTP status was already 200 ([streaming]).
 - **Stop reasons:** `end_turn`, `max_tokens`, `stop_sequence`, `tool_use`, `pause_turn`, `refusal`, `model_context_window_exceeded`, plus beta `compaction` ([create], [beta-create]).
-  - `stop_details` is non-null only for `refusal`: `{type:"refusal",category:"cyber"|"bio"|"frontier_llm"|"reasoning_extraction"|"general_harms"|null,explanation}`, plus `recommended_model` when `fallbacks` is set ([refusals]).
+  - `stop_details` is non-null only for `refusal`: `{type:"refusal",category:"cyber"|"cryptanalysis"|"bio"|"frontier_llm"|"reasoning_extraction"|"general_harms"|null,explanation}` (`cryptanalysis` added by 2026-12-12, §12), plus `recommended_model` when `fallbacks` is set ([refusals]).
   - A streamed refusal can arrive after partial text, delivered on `message_delta`. You must reset or rephrase the context before continuing ([stream-refusals]).
   - Refusals before any output are billed only in the bio, frontier_llm and reasoning_extraction categories ([refusals], [relnotes]).
 - **Usage fields:**
@@ -407,7 +409,7 @@ Error body: `{"type":"error","error":{"type":"…","message":"…"},"request_id"
 | 404 | `not_found_error` | Threads: `error.details.error_code:"thread_not_found"` |
 | 409 | `conflict_error` | |
 | 413 | `request_too_large` | Returned by Cloudflare before the API |
-| 429 | `rate_limit_error` | `retry-after` (seconds) when present. A tier spend-cap 429 has **no** `retry-after`. A sharp traffic ramp can trigger 429 "acceleration limits" |
+| 429 | `rate_limit_error` | `retry-after` (seconds) when present. A tier spend-cap 429 has **no** `retry-after`. A sharp traffic ramp can trigger 429 "acceleration limits". Codes and the zero-quota 429 (2026-12-12): §12 |
 | 500 | `api_error` (or `timeout_error`) | Retry with backoff |
 | 504 | `timeout_error` | Use streaming for long requests |
 | 529 | `overloaded_error` | Also sent mid-stream as an `error` event |
@@ -550,6 +552,43 @@ X-OpenRouter-Metadata: enabled
 
 ---
 
+## 12. Update 2026-12-12
+
+Docs re-checked on 2026-12-12: models overview, model deprecations, pricing, release notes, fast mode, rate limits, errors and the `ErrorDetails` reference, refusals, prefix checks. **Live** marks the owner's own requests of that day. The bot's changes are in `anthropic/models.rs`, `anthropic/stream.rs` and `error.rs`.
+
+**Models**
+- **Opus 4.8 fast mode is gone.** It was deprecated on 2026-10-30 and removed on 2026-11-30; the fast mode page now lists only Fable 5.2, Mythos 5.2, Opus 5.5 and (research preview) Opus 5 ([fastmode]). **Live:** `claude-opus-4-8` with `speed:"fast"`, with or without `fast-mode-2026-02-01`, is a 400 `invalid_request_error`: "'claude-opus-4-8' does not support the `speed` parameter. This feature is only available on supported models." The bot has no fast price for Opus 4.8 any more, so `tier=fast` there is the bot's own error, and the beta header goes only with Opus 5.
+- **Opus 4.5 retires on 2027-01-22.** It was deprecated on 2026-11-23, with `claude-opus-5-5` as the replacement; the retirement covers `claude-opus-4-5` too ([deprecations]). That is within three months, so both ids left the bot's table. Haiku 4.5 is now the only model with manual thinking only, and it takes no `effort`, so the request builder no longer has a budget-plus-effort case. Sonnet 4.5 retired on 2026-11-30 as planned (§1.2).
+- **Watch:** Opus 4.6 and Sonnet 4.6 are still Active. Their "not sooner than" retirement dates (2027-02-05 and 2027-02-17) are not announcements. Anthropic gives at least 60 days' notice, so a deprecation of either would fall within the three-month rule at once ([deprecations]).
+- **Opus 5 fast mode stays.** It is a research preview ($10/$50, `fast-mode-2026-02-01`), reached through the account manager or the waitlist ([fastmode]). **Live:** our organization has no access, so the request is an HTTP 429 `rate_limit_error`: "This request would exceed your organization's rate limit of 0 fast mode input tokens per minute (…)". The bot no longer retries it (next section).
+
+**Errors** (§8)
+- **A rate limit of 0 is not retried** (owner, 2026-12-12). Waiting cannot help, because the organization has no quota at all. The bot reads the limit from the message (`error::zero_limit`, shared with every provider's mapper; it also reads Google's `limit: 0` and OpenAI's `Limit 0`) and fails at once, leaving the 🔁 Retry button.
+  - The reference says not to match on `message`, whose wording can change, but no `error_code` exists for this case. If the wording changes, the 429 is again retried after `retry-after`, as before ([shared], [errors]).
+  - The fast mode rate-limit headers (`anthropic-fast-input-tokens-limit` and the like) would carry the same 0 ([fastmode]). The bot's error mappers do not see headers.
+  - **UNVERIFIED**: whether this 429 carries `x-should-retry`. The bot follows `x-should-retry: true` over its own classification, as the SDKs do ([errors]), so a `true` here would bring the retries back.
+- **New `details.error_code` values** ([shared]). The bot classifies errors by `type` and shows the code as sent, so they need no code apart from the first:
+  - `contract_spend_limit_reached`: "The organization has reached the spend limit of its contract." It is a 429 `rate_limit_error`. It is never retried, like `enforced_spend_limit_reached` ("crossed the monthly API usage threshold of its API tier").
+  - `ramp_limit_exceeded`: "The request would exceed a ramp limit, which caps how fast usage can grow. Retry after the time in the `retry-after` header." It is a 429 `rate_limit_error` ([ratelimits]; fast mode has its own ramp limits, [fastmode]). It is retried after `retry-after` like any rate limit, so nothing changes.
+  - `document_text_limit_exceeded`: "The request's PDFs hold too much text, or its cited documents and web search results could be split into too many sentences. Send less text." The reference does not say which `type` carries it; under `invalid_request_error`, as its text suggests, it is not retried.
+  - Media errors (400 `invalid_request_error`, never retried), each with `paths` naming the failing blocks (`messages.0.content.1`):
+    - `image_dimensions_too_large`, with `max_side_length_pixels`;
+    - `media_download_failed`: "trying again is not expected to help";
+    - `media_processing_failed`: corrupt, not the kind of file the block takes, or cannot be rendered.
+
+**Refusals** (§6)
+- The new category `cryptanalysis` covers research aimed at breaking widely used cryptography, or at the math problems it relies on. "These refusals can have the `"cyber"` category instead, so handle both values." The Cyber Verification Program does not lift them, and they are not billed before any output ([refusals]). The bot shows categories as sent and bills a refusal before output only for bio, frontier_llm and reasoning_extraction, so nothing changes.
+
+**Prefix check** (§2.2, corrected)
+- §2.2 had the account-date rule in the wrong place. On the Claude API, a failed check with `prefix_mismatch_behavior` unset is a 400 on Fable 5.2, Mythos 5.2 and Mythos 5.1. On Fable 5.1, Opus 5.5, Sonnet 5.5 and Haiku 5.5 it is a "Possible 400 error": either a 400, or no error, with the failing blocks reaching the model and billed.
+- The 2026-08-31 date applies only on Amazon Bedrock (AWS accounts) and Claude Models on Google Cloud (Google managed) projects. Those that first used Claude there on or after that date get the 400 on those four models; earlier ones can get either case ([prefix-checks]).
+- The bot replays thinking only where its prefix is unchanged (`anthropic/history.rs`), so neither outcome affects it.
+
+**Usage** (§3.3, settled)
+- **Live:** code execution usage has no `code_execution_requests`. `usage.server_tool_use` holds only `web_search_requests` and `web_fetch_requests`, as the API reference says.
+
+---
+
 ### References
 
 [create]: https://platform.claude.com/docs/en/api/messages/create
@@ -599,6 +638,10 @@ X-OpenRouter-Metadata: enabled
 [residency]: https://platform.claude.com/docs/en/manage-claude/data-residency
 [tiers]: https://platform.claude.com/docs/en/api/service-tiers
 [relnotes]: https://platform.claude.com/docs/en/release-notes/overview
+[deprecations]: https://platform.claude.com/docs/en/about-claude/model-deprecations
+[fastmode]: https://platform.claude.com/docs/en/build-with-claude/fast-mode
+[shared]: https://platform.claude.com/docs/en/api/$shared#error_details
+[prefix-checks]: https://platform.claude.com/docs/en/build-with-claude/preserved-thinking/prefix-checks
 [watermark]: https://platform.claude.com/docs/en/build-with-claude/text-watermark
 [or-msgs]: https://openrouter.ai/docs/api/api-reference/anthropic-messages/create-a-message
 [or-c55]: https://openrouter.ai/docs/cookbook/evaluate-and-optimize/model-migrations/claude-5-5

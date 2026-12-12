@@ -196,6 +196,51 @@ pub fn transient_or_never(texts: &[Option<&str>]) -> Retry {
     texts.iter().flatten().find_map(|t| transient(t)).unwrap_or(Retry::Never)
 }
 
+/// Whether an error's text names a limit of zero: `rate limit of 0 fast mode
+/// input tokens per minute` (Anthropic), `limit: 0` (Google's quota errors),
+/// `Limit 0, Used 0` (OpenAI's rate-limit errors). A zero limit is a quota the
+/// account does not have at all, so waiting cannot help: such an error is not
+/// retried automatically (owner, 2026-12-12); the 🔁 Retry button stays.
+pub fn zero_limit(text: &str) -> bool {
+    let text = text.to_ascii_lowercase();
+    let mut rest = text.as_str();
+    while let Some(at) = rest.find("limit") {
+        rest = &rest[at + "limit".len()..];
+        // `limit of 0`, `limit is 0`, `limit: 0`, `limit = 0`, `limit 0`.
+        let value = rest.trim_start_matches([' ', ':', '=']);
+        let value = ["of ", "is "].iter().find_map(|w| value.strip_prefix(w)).unwrap_or(value).trim_start();
+        if is_zero(value) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Whether `s` starts with a number that is zero (`0`, `0.0`; not `0.5`, `10`).
+/// A `,` or `.` belongs to the number only with a digit after it (`0, Used 0`).
+fn is_zero(s: &str) -> bool {
+    let b = s.as_bytes();
+    let mut digits = 0;
+    for (i, &c) in b.iter().enumerate() {
+        if c.is_ascii_digit() {
+            if c != b'0' {
+                return false;
+            }
+            digits += 1;
+        } else if !(matches!(c, b',' | b'.') && b.get(i + 1).is_some_and(u8::is_ascii_digit)) {
+            break;
+        }
+    }
+    digits > 0
+}
+
+/// The retry for a rate-limit error: after `retry-after` (at least 20 s
+/// without it), unless its message names a zero limit ([`zero_limit`]), which
+/// is never retried.
+pub fn rate_limit_retry(message: &str, retry_after: Option<u64>) -> Retry {
+    if zero_limit(message) { Retry::Never } else { Retry::After(retry_after.unwrap_or(20)) }
+}
+
 /// Retry classification for HTTP statuses (used when no canonical error type is available).
 pub fn retry_for_status(status: u16, retry_after: Option<u64>) -> Retry {
     match status {
@@ -284,6 +329,38 @@ fn collect_codes(v: &Value, seen: &mut String, out: &mut Vec<String>, depth: usi
         seen.push(' ');
         seen.push_str(&code.to_lowercase());
         out.push(format!("{k}: {code}"));
+    }
+}
+
+#[cfg(test)]
+mod retry_tests {
+    use super::*;
+
+    #[test]
+    fn zero_limits_are_never_retried() {
+        // Anthropic, live 2026-12-12: an organization without fast mode access.
+        let fast =
+            "This request would exceed your organization's rate limit of 0 fast mode input tokens per minute (…)";
+        assert!(zero_limit(fast));
+        assert_eq!(rate_limit_retry(fast, Some(7)), Retry::Never);
+        // Google's and OpenAI's wording of the same thing.
+        assert!(zero_limit("Quota exceeded for metric: generate_content_free_tier_requests, limit: 0, model: x"));
+        assert!(zero_limit(
+            "Rate limit reached for gpt-x in organization org-1 on tokens per min (TPM): Limit 0, Used 0"
+        ));
+        assert!(zero_limit("the limit is 0."));
+        // Limits above zero wait as before.
+        for text in [
+            "This request would exceed your organization's rate limit of 10 requests per minute",
+            "rate limit of 0.5 requests per second",
+            "rate limit of 1,000,000 input tokens per minute",
+            "Number of requests has exceeded your per-minute rate limit",
+            "",
+        ] {
+            assert!(!zero_limit(text), "{text}");
+        }
+        assert_eq!(rate_limit_retry("rate limited", Some(7)), Retry::After(7));
+        assert_eq!(rate_limit_retry("rate limited", None), Retry::After(20));
     }
 }
 

@@ -3,9 +3,10 @@
 //!
 //! Source: the official docs fetched 2026-11-12 (models overview, thinking,
 //! effort, extended thinking, fast mode, web search / web fetch / code
-//! execution tools, mid-conversation system messages, pricing); summarized
-//! in docs/research/anthropic.md §1.2–1.5, §3, §7. Prices are USD per million
-//! tokens on the Claude API (first party).
+//! execution tools, mid-conversation system messages, pricing), re-checked
+//! 2026-12-12 (model deprecations, fast mode); summarized in
+//! docs/research/anthropic.md §1.2–1.5, §3, §7, §12. Prices are USD per
+//! million tokens on the Claude API (first party).
 
 use omni_core::Usage;
 use serde_json::Value;
@@ -17,8 +18,8 @@ pub enum Thinking {
     /// manual `{type: "enabled", budget_tokens}` is still accepted
     /// (deprecated on Opus 4.6 and Sonnet 4.6, a 400 on 4.7 and later).
     Adaptive { budget: bool },
-    /// Only manual thinking, `{type: "enabled", budget_tokens}` (the 4.5
-    /// generation; `adaptive` is a 400 there).
+    /// Only manual thinking, `{type: "enabled", budget_tokens}` (Haiku 4.5;
+    /// `adaptive` is a 400 there).
     Budget,
 }
 
@@ -45,8 +46,8 @@ pub struct Fast {
     /// USD per MTok (cache multipliers apply on top).
     pub input: f64,
     pub output: f64,
-    /// Needs the `fast-mode-2026-02-01` beta header (research preview on
-    /// Opus 5, deprecated on Opus 4.8).
+    /// Needs the `fast-mode-2026-02-01` beta header (the research preview on
+    /// Opus 5).
     pub beta: bool,
 }
 
@@ -74,8 +75,8 @@ pub struct ModelSpec {
     /// The default level, as Anthropic recommends it (D78): `high` on most
     /// models, `medium` on Opus 5.5 and Haiku 5.5 (effort docs) and on Sonnet
     /// 4.6 ("Medium effort (recommended)", the API default being high); `none`
-    /// where thinking needs a budget (Opus 4.5, Haiku 4.5: no thinking unless
-    /// asked, and no advice to turn it on). Opus/Sonnet 4.6–4.8 run without
+    /// where thinking needs a budget (Haiku 4.5: no thinking unless asked, and
+    /// no advice to turn it on). Opus/Sonnet 4.6–4.8 run without
     /// thinking when it is omitted, but Anthropic recommends adaptive thinking:
     /// the bot turns it on.
     pub effort: &'static str,
@@ -88,8 +89,8 @@ pub struct ModelSpec {
     /// `web_fetch_20260318`; Claude 4.6 and later); else the basic versions.
     pub dynamic_web: bool,
     /// Manual thinking interleaves between tool calls only with the
-    /// `interleaved-thinking-2025-05-14` beta header (Opus 4.5, Sonnet 4.5;
-    /// deprecated but working on Sonnet 4.6).
+    /// `interleaved-thinking-2025-05-14` beta header (Sonnet 4.6, where it is
+    /// deprecated but working).
     pub interleaved_beta: bool,
     /// Accepts `role: "system"` messages after the start of the conversation.
     pub mid_system: bool,
@@ -113,8 +114,6 @@ pub struct ModelSpec {
 const ALL: &[&str] = &["max", "xhigh", "high", "medium", "low"];
 /// Opus 4.6 and Sonnet 4.6 have no `xhigh`.
 const NO_XHIGH: &[&str] = &["max", "high", "medium", "low"];
-/// Opus 4.5: effort composes with the thinking budget; `high` is the highest.
-const OPUS_45: &[&str] = &["high", "medium", "low"];
 
 /// The Claude 5.x surface: adaptive thinking only, all effort levels, thinking
 /// hidden unless `display: "summarized"`, dynamic-filtering web tools, 1M
@@ -140,26 +139,10 @@ const MODERN: ModelSpec = ModelSpec {
     us_geo_premium: true,
 };
 
-/// The 4.5 generation: 200K context, 64K output, manual thinking only, basic web tools.
-const GEN_45: ModelSpec = ModelSpec {
-    context: 200_000,
-    max_output: 64_000,
-    thinking: Thinking::Budget,
-    efforts: &[],
-    effort: "none",
-    off: Off::Disabled,
-    display_omitted: false,
-    dynamic_web: false,
-    interleaved_beta: true,
-    mid_system: false,
-    strips_thinking: false,
-    us_geo_premium: false,
-    ..MODERN
-};
-
-/// Every model the bot knows (2026-11-12). Retired models (Opus 4.1 and
-/// earlier, Sonnet 4, Claude 3.x) are not listed; Claude Mythos Preview is
-/// left out (invitation-only, its own rules).
+/// Every model the bot knows (2026-12-12). Retired models (Sonnet 4.5 and 4,
+/// Opus 4.1 and earlier, Claude 3.x) and those retiring within three months
+/// (Opus 4.5, deprecated 2026-11-23, retiring 2027-01-22) are not listed;
+/// Claude Mythos Preview is left out (invitation-only, its own rules).
 pub const MODELS: &[ModelSpec] = &[
     // Fable / Mythos 5.2: always-on thinking, default effort high, fast mode $16/$80.
     ModelSpec {
@@ -201,15 +184,8 @@ pub const MODELS: &[ModelSpec] = &[
         output: 25.0,
         ..MODERN
     },
-    // Opus 4.8: thinking off unless set; fast mode deprecated (beta), removed on 2026-11-30.
-    ModelSpec {
-        id: "claude-opus-4-8",
-        off: Off::Disabled,
-        fast: Some(Fast { input: 10.0, output: 50.0, beta: true }),
-        input: 5.0,
-        output: 25.0,
-        ..MODERN
-    },
+    // Opus 4.8: thinking off unless set; its fast mode was removed on 2026-11-30 (`speed` is a 400).
+    ModelSpec { id: "claude-opus-4-8", off: Off::Disabled, input: 5.0, output: 25.0, ..MODERN },
     ModelSpec { id: "claude-opus-4-7", off: Off::Disabled, mid_system: false, input: 5.0, output: 25.0, ..MODERN },
     ModelSpec {
         id: "claude-opus-4-6",
@@ -224,7 +200,6 @@ pub const MODELS: &[ModelSpec] = &[
         output: 25.0,
         ..MODERN
     },
-    ModelSpec { id: "claude-opus-4-5", efforts: OPUS_45, input: 5.0, output: 25.0, ..GEN_45 },
     // Sonnet 5.5: `between_tools` is its thinking-off setting.
     ModelSpec { id: "claude-sonnet-5-5", off: Off::BetweenTools, input: 2.0, output: 10.0, cache_read: 0.05, ..MODERN },
     ModelSpec { id: "claude-sonnet-5", off: Off::Disabled, mid_system: false, input: 2.0, output: 10.0, ..MODERN },
@@ -251,19 +226,29 @@ pub const MODELS: &[ModelSpec] = &[
         long: Some(LongTier { above: 100_000, input: 0.50, output: 2.50 }),
         ..MODERN
     },
-    // Haiku 4.5: no effort parameter, no interleaved thinking.
+    // Haiku 4.5: 200K context, 64K output, manual thinking only (no effort parameter, no
+    // interleaved thinking), the basic web tools.
     ModelSpec {
         id: "claude-haiku-4-5",
-        interleaved_beta: false,
+        context: 200_000,
+        max_output: 64_000,
+        thinking: Thinking::Budget,
+        efforts: &[],
+        effort: "none",
+        off: Off::Disabled,
+        display_omitted: false,
+        dynamic_web: false,
+        mid_system: false,
         strips_thinking: true,
         input: 1.0,
         output: 5.0,
-        ..GEN_45
+        us_geo_premium: false,
+        ..MODERN
     },
 ];
 
 /// The spec of `model`: its exact id or a dated snapshot of it
-/// (`claude-opus-4-5-20251101`). `claude-opus-5-6` does not match `claude-opus-5`.
+/// (`claude-haiku-4-5-20251001`). `claude-opus-5-6` does not match `claude-opus-5`.
 pub fn model_spec(model: &str) -> Option<&'static ModelSpec> {
     MODELS.iter().find(|m| {
         model == m.id
@@ -332,10 +317,13 @@ mod tests {
     fn ids_and_snapshots_match_exactly() {
         assert_eq!(model_spec("claude-opus-5-5").unwrap().id, "claude-opus-5-5");
         assert_eq!(model_spec("claude-opus-5").unwrap().id, "claude-opus-5");
-        assert_eq!(model_spec("claude-opus-4-5-20251101").unwrap().id, "claude-opus-4-5");
+        assert_eq!(model_spec("claude-haiku-4-5-20251001").unwrap().id, "claude-haiku-4-5");
         assert_eq!(model_spec("claude-haiku-4-5-20251001").unwrap().max_output, 64_000);
-        // Retiring models are not in the table (owner's rule).
-        assert!(model_spec("claude-sonnet-4-5-20250929").is_none());
+        // Retired models and those retiring within three months are not in the table (owner's
+        // rule): Sonnet 4.5 retired 2026-11-30, Opus 4.5 retires 2027-01-22.
+        for id in ["claude-sonnet-4-5-20250929", "claude-opus-4-5", "claude-opus-4-5-20251101"] {
+            assert!(model_spec(id).is_none(), "{id}");
+        }
         // A newer model is not taken for an older one with a shorter id.
         assert!(model_spec("claude-opus-5-6").is_none());
         assert!(model_spec("claude-fable-5-3").is_none());
@@ -370,6 +358,8 @@ mod tests {
             if m.thinking == Thinking::Budget {
                 assert_eq!(m.off, Off::Disabled, "{}", m.id);
                 assert!(!m.display_omitted && !m.dynamic_web, "{}", m.id);
+                // Budget models take no effort level (the request has no budget-plus-effort case).
+                assert!(m.efforts.is_empty(), "{}", m.id);
             }
             if let Some(f) = m.fast {
                 assert!(close(f.input, 2.0 * m.input) && close(f.output, 2.0 * m.output), "{}: fast mode is 2×", m.id);
@@ -417,7 +407,7 @@ mod tests {
         let us = usage(json!({"input_tokens": 1_000_000, "output_tokens": 0, "inference_geo": "us"}));
         assert!(close(estimate_cost(sonnet, &us).unwrap(), 2.0 * 1.1));
         // Before Claude 4.6 there is no geo premium.
-        assert!(close(estimate_cost(model_spec("claude-opus-4-5").unwrap(), &us).unwrap(), 5.0));
+        assert!(close(estimate_cost(model_spec("claude-haiku-4-5").unwrap(), &us).unwrap(), 1.0));
 
         let searched =
             usage(json!({"input_tokens": 0, "output_tokens": 0, "server_tool_use": {"web_search_requests": 3}}));
