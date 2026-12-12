@@ -52,22 +52,23 @@ For generic OR behaviour (routing, plugins, other providers) see the sibling fil
 
 ## 1. Responses API request parameters (`POST /v1/responses`)
 
-### 1.1 Current OpenAI models (model pages, 2026-11-11; GPT-6.2 2026-11-18)
+### 1.1 Current OpenAI models (model pages, 2026-11-11; GPT-6.2 2026-11-18; GPT-6.3 2026-12-12)
 
 | Model id | `reasoning.effort` values (default) | Context / max out | Price in / cached / out per 1M | Notes |
 |---|---|---|---|---|
+| `gpt-6.3-astra` (2026-12-11) | low, medium, high, xhigh, max (medium; live: a response without effort reports `medium`); `none`/`minimal` → 400 | 1.05M (max input 922K) / 128K | $8 / $0.4 / $40; cache write $10 (30m), $20 (12h) | "Our flagship model". Audio input and video understanding (`video_read`), Responses API only (§1.6). No Flex, no Ultrafast, no Pro mode. `original` detail works (live). No dated snapshot. Knowledge cutoff 2026-05-18 [oa-gpt63] |
 | `gpt-6.2-astra` (2026-11-17) | low, medium, high, xhigh, max (medium; live: the 400 errors list them, a response without effort reports `medium`); `none`/`minimal` → 400 | 1.05M (max input 922K) / 128K | $8 / $0.4 / $40; cache write $10 (30m), $20 (12h) | "Most capable". No Flex (400: "Use background=true with background_options.completion_window instead"). Ultrafast 3× until 2027-02-28 (Pacific), 6× from March 1. `original` detail works (live) though the vision guide's table omits it. No dated snapshot. Knowledge cutoff 2026-05-18 [oa-gpt62] |
 | `gpt-6.2-sol` (2026-11-17) | as Astra | 1.05M (922K) / 128K | $2 / $0.1 / $10; cache write $2.5, $5 (12h) | "Go-to model for everyday work". Same tiers as Astra. Knowledge cutoff 2026-06-01 [oa-gpt62] |
 | `gpt-6-astra` | low, medium, high, xhigh, max (medium); `none` → HTTP 400 | 1.05M (max input 922K) / 128K | $10 / $1 / $50; cache write $12.5 | Flagship. CC supported, but no tool calling in CC [oa-gpt6]. Tools: web_search, file_search, image_generation, code_interpreter, hosted_shell, apply_patch, skills, computer_use, mcp, tool_search |
 | `gpt-6.1-sol` | low…max (medium); no `none`/`minimal` | 1.05M / 128K | $2 / $0.1 / $10 | Ultrafast tier available [oa-ultrafast] |
 | `gpt-6.1-terra` | none, low…max (medium) | 1.05M / 128K | $1 / $0.05 / $5 | Vision/writing |
 | `gpt-6-sol`, `gpt-6-luna` | none, low…max (medium) | 1.05M / 128K | Sol $2/$0.2/$10; Luna $0.1/$0.01/$0.5 | CC function calling only with `reasoning_effort:"none"` |
-| `gpt-5.6-sol`/`-terra`/`-luna` (`gpt-5.6` alias → sol) | none, low…max (medium) | 1.05M / 128K | Sol $4/$0.4/$20; Terra $2/$0.2/$12; Luna $0.2/$0.02/$1.2 | Default `reasoning.context` is `all_turns`; explicit cache breakpoints [oa-gpt56] |
+| `gpt-5.6-sol`/`-terra`/`-luna` (`gpt-5.6` alias → sol) | none, low…max (medium) | 1.05M / 128K | Sol $5/$0.5/$30 (the promotional $4/$0.4/$20 ended 2026-11-30; §1.6); Terra $2/$0.2/$12; Luna $0.2/$0.02/$1.2 | Default `reasoning.context` is `all_turns`; explicit cache breakpoints [oa-gpt56] |
 | `gpt-5.5` | none, low…xhigh (medium) | 1.05M / 128K | $5 / $0.5 / $30 | |
 | `gpt-5.5-pro`, `gpt-5.4-pro`, `gpt-5.2-pro` | 5.5-pro: medium, high (default), xhigh; 5.4-pro: medium (default), high, xhigh; 5.2-pro: medium, high, xhigh | 1.05M / 128K | 5.5-pro $30/–/$180 | RSP only; use background mode ("may take several minutes") |
 | `gpt-5.4`, `gpt-5.4-mini` | none (default), low…xhigh | 1.05M (mini 400K) / 128K | $2.5/$0.25/$15; mini $0.75/$0.075/$4.5 | |
 | `gpt-5.2` | none (default), low…xhigh | 400K / 128K | $1.75/$0.175/$14 | |
-| `gpt-5.1` (deprecated), `gpt-5` (deprecated) | 5.1: none(default)…high; 5: minimal, low, medium, high | 400K / 128K | $1.25/$0.125/$10 | `minimal` exists only on the gpt-5 generation |
+| `gpt-5.1` (deprecated, shuts down 2027-04-01) | none (default)…high | 400K / 128K | $1.25/$0.125/$10 | `gpt-5` (efforts minimal…high) shut down 2026-12-11 (§1.6) |
 | `chat-latest` | not documented. "Latest Instant model used in ChatGPT"; the snapshot changes. The page lists no reasoning-token support, so it is likely non-reasoning (**UNVERIFIED**) | 400K (max input 272K) / 128K | $5 / $0.5 / $30 | Tools: function, web_search, file_search, image_generation, code_interpreter, mcp. No Batch. `gpt-5.x-chat-latest` are shut down [oa-deprec] |
 
 Sources: [oa-models] and the per-model pages. "Not all reasoning models support every value. See the model page" [oa-create]. Models released after September 1, 2026 deprecate `connector_id` in favour of `server_url` [oa-create].
@@ -77,7 +78,7 @@ Sources: [oa-models] and the per-model pages. "Not all reasoning models support 
 | Param | Values / limits | Notes |
 |---|---|---|
 | `model` | string | |
-| `input` | string, or an array of items (§2.2) | Content types: `input_text`, `input_image`, `input_file`. There is **no `input_audio` in RSP** [oa-create][oa-audio] |
+| `input` | string, or an array of items (§2.2) | Content types: `input_text`, `input_image`, `input_file`; on GPT-6.3 Astra also `input_audio` and `input_video_reference` (§1.6) [oa-create][oa-audio-in] |
 | `instructions` | string | System/developer message. **Not carried over** with `previous_response_id` |
 | `reasoning.effort` | `none\|minimal\|low\|medium\|high\|xhigh\|max` | Model-dependent (§1.1). An unsupported value → 400 (e.g. Astra + `none`) [oa-reasoning] |
 | `reasoning.summary` | `auto\|concise\|detailed` | Opt-in. Without it, `reasoning.summary[]` is empty. `concise` works on computer-use and all reasoning models after gpt-5. `auto` ≈ `detailed` today. *May require organization verification* [oa-reasoning]. `generate_summary` is the deprecated alias |
@@ -90,7 +91,7 @@ Sources: [oa-models] and the per-model pages. "Not all reasoning models support 
 | `parallel_tool_calls` | bool (default true) | |
 | `tool_choice` | `none\|auto\|required` \| `{type:"allowed_tools", mode:"auto"\|"required", tools:[…]}` \| `{type:"function",name}` \| `{type:"mcp",server_label,name?}` \| `{type:"custom",name}` \| `{type:"file_search"\|"web_search_preview"\|"computer"\|"computer_use_preview"\|"computer_use"\|"code_interpreter"\|"image_generation"}` \| `{type:"apply_patch"}` \| `{type:"shell"}` \| `{type:"programmatic_tool_calling"}` | To force `web_search` (non-preview), use `required` or `allowed_tools` [oa-websearch] |
 | `tools` | function, custom, namespace, file_search, web_search(+_2025_08_26), web_search_preview(+_2025_03_11), code_interpreter, image_generation, shell, local_shell, apply_patch, computer, computer_use_preview, mcp, tool_search, programmatic_tool_calling | §3 |
-| `service_tier` | `auto\|default\|flex\|scale\|priority\|fast\|ultrafast` (default auto) | `fast` = `priority` (renamed 2026-07-30). The response echoes `priority` for ≤GPT-5.6. Flex costs 50% but can return 429 "Resource Unavailable", which is not charged [oa-flex]. Fast mode can silently downgrade to `default` when you ramp too fast [oa-fast]. `ultrafast`: the reference says it is available for `gpt-5.6-sol`; the guide says Astra / 6.1 Sol and recommends WebSockets [oa-ultrafast]. The response's `service_tier` is the tier actually used |
+| `service_tier` | `auto\|default\|flex\|scale\|priority\|fast\|ultrafast` (default auto) | `fast` = `priority` (renamed 2026-07-30). The response echoed `priority` for ≤GPT-5.6; live 2026-12-12 a `priority` request reports `fast` (§1.6). Flex costs 50% but can return 429 "Resource Unavailable", which is not charged [oa-flex]. Fast mode can silently downgrade to `default` when you ramp too fast [oa-fast]. `ultrafast`: the reference says it is available for `gpt-5.6-sol`; the guide says Astra / 6.1 Sol and recommends WebSockets [oa-ultrafast]. The response's `service_tier` is the tier actually used |
 | `safety_identifier` | string ≤128 | Stable hashed per-end-user id. Recommended because GPT-5.6+ safeguards block or pause output [oa-gpt56]. From GPT-6.2 on, reasoning made with another identifier, or with one where the new request has none (or the reverse), is withheld (`end_user_mismatch`) [oa-reasoning]: in a group thread, other people's turns lose their reasoning (§1.5) |
 | `user` | string | Deprecated. Replaced by `safety_identifier` + `prompt_cache_key` |
 | `prompt_cache_key` | string | Cache routing/bucketing. For GPT-5.6+ it is "optional, for separate cache accounting" [oa-cache] |
@@ -153,6 +154,47 @@ Sources: [oa-models] and the per-model pages. "Not all reasoning models support 
 * **Ultrafast** (HTTP works; this account has it, live): 3× Standard through 2027-02-28, 6× from 2027-03-01 (Pacific) on GPT-6.2; GPT-6 Astra and 6.1 Sol stay 6×. US data residency only.
 * **Caching** as on GPT-5.6+: cache reads 0.05×, writes 1.25× (`30m`, default) or 2.5× (`12h`).
 * Also listed for 6.2 but not new: Multi-agent beta (6.1 Sol and GPT-5.6 too), `reasoning.mode: pro`.
+
+### 1.6 GPT-6.3 Astra, audio and video input, and other changes (2026-12-12)
+
+Researched 2026-12-12 from the pages fetched that day ([oa-gpt63], [oa-audio-in], [oa-video], [oa-files-api], [oa-persistent], [oa-pricing], [oa-deprec], the changelog) and live tests the same day with the bot's account.
+
+* **GPT-6.3 Astra** (`gpt-6.3-astra`, released 2026-12-11, no dated snapshot; changelog Dec 11). 1.05M context (922K max input), 128K output. Input modalities text, image, audio.
+  * Reasoning: low, medium, high, xhigh, max. Live: a request without effort reports `effort: medium` and `context: all_turns`; `none` and `minimal` → 400 `unsupported_value`. "Omit reasoning effort when you use persistent reasoning" (below).
+  * Price per 1M: $8 input, $0.40 cached, $40 output, cache writes $10 (30m) / $20 (12h). Over 272K input the whole request costs $16 / $0.80 / $60, writes $20 / $40. Batch ½, Fast 2× "for the same context length".
+  * Tiers: no Flex (live 400: "This model does not support service_tier=flex. Use background=true …"; pricing: "These models don't support Flex processing"). No Ultrafast (live 400 "Invalid service_tier argument"; the guide: "doesn't support Pro mode or Ultrafast mode"). Fast works.
+  * Live: `web_search`, `code_interpreter` and `image_generation` work; `reasoning.summary: "detailed"`, `reasoning.context: "all_turns"` and `text.verbosity` are accepted. `detail: "original"` keeps more pixels although the vision guide's table does not list the model: a 2560×1440 PNG is 4,330 input tokens at `original`, 2,940 at `high`.
+  * Treated by the bot as GPT-6.2 for withheld reasoning (`reuse_checks`, §1.5).
+* **Audio input** [oa-audio-in]. "Only GPT-6.3 Astra currently supports audio understanding in the Responses API."
+  * Shape: `{"type":"input_audio","audio_url":"data:audio/mpeg;base64,…"}`, or `{"type":"input_audio","file_id":"file-…"}` for a file uploaded with `purpose: user_data`.
+  * Formats (extension → media type for the data URL): `.wav` `audio/wav`, `.mp3` `audio/mpeg`, `.m4a` `audio/mp4`, `.webm` `audio/webm`, `.ogg` `audio/ogg`, `.pcm` `audio/pcm`. Raw PCM is mono s16le and needs `format: {type: "audio/pcm", sample_rate: 8000…48000}`.
+  * Limits: each recording ≤20 minutes; ≤50 MiB as an inline data URL ("including its prefix and base64 encoding"), ≤100 MiB as an uploaded file. ≤64 MiB of **decoded** audio per request "across all recordings, including audio from earlier turns and tool results"; over it → `audio_too_large` ("start a new conversation with fewer or shorter clips").
+  * Cost: about 600 context tokens a minute, billed as 1,200 input tokens a minute (20 a second; the 2× audio multiplier included) at the input rates: $0.0096 a minute at Standard. Audio can be cached like other input. `usage` has no audio split (live: `input_tokens_details` holds only `cached_tokens` and `cache_write_tokens`).
+  * Live: a Telegram voice note (OGG/Opus) as `data:audio/ogg;base64,…` works without `format`, billed about **23 input tokens a second** (the docs say 20). GPT-6.2 Sol answers 400 "Audio input is not supported by this model."
+  * The bot: voice notes and audio files go to GPT-6.3 Astra inline, the media type set to the one the guide names; larger than a 50 MiB data URL, up to 100 MiB, they are uploaded (as videos are). FLAC, AAC and PCM files are errors (PCM needs a sample rate a file does not carry), and so is audio sent to any other OpenAI model.
+* **Video understanding** (`video_read`) [oa-video]. GPT-6.3 Astra only.
+  * Upload the video to the Files API (`purpose: user_data`). The request then carries `tools: [{"type":"video_read","execution":"server"}]` and a user content item `{"type":"input_video_reference","execution":"server","file_id":"file-…"}` ("Set execution on the tool and each new reference to the same value").
+  * The model calls the tool itself. `video_metadata_call` → `video_metadata_call_output` with `{duration_seconds, has_audio, width, height, source_fps}`. Then `video_read_call` (`start_seconds`, `end_seconds`, `modalities: ["frames","audio"]`, `frames: {fps, size, crop?}`, `compression`) → `video_read_call_output` with `{frames: [{timestamp_seconds, image_url}], audio: {start_seconds, audio_url}}` (or a string). A call and its output share a `call_id`; the metadata call and the read have different ones. No dedicated stream events: the items come in `response.output_item.added` / `.done` [oa-events].
+  * Cost: the frames and audio read bill as input tokens; "There's no separate fee for a video read". Soundtrack clips, "including those in earlier read results", count toward the 64 MiB audio limit.
+  * Replay: "For hosted replay, include the original video reference and completed calls with their matching results in order." The guide suggests deleting the file after the follow-up questions. Client-side reads (`execution: "client"`, `video_id`), background mode (`store: false` only) and compaction are documented; not used.
+  * Live (a 4 s 640×360 test clip with a tone, `store: true`, effort `low`, not streamed): **MP4 (H.264 + AAC) and WebM (VP9 + Opus) both work**. One metadata call, one read of 0–4 s with frames at 1 fps, 320×180, and audio; the answer describes both picture and sound. MP4: 1,094 input / 160 output tokens; WebM: 1,088 / 154. The read's output holds 4 PNG frames (~19 KB each) and the whole segment's soundtrack inline as `data:audio/pcm;base64,…`: 24 kHz mono s16le, 192,000 bytes for 4 s.
+  * The bot: the video is uploaded with `expires_after: {anchor: "created_at", seconds: 2592000}` (30 days, the maximum [oa-files-api]); each answer records the file ids its request used (by content hash) in its native payload, and later requests reuse them while valid. An expired file is uploaded again and the replayed calls' `file_id` renamed. The frames and soundtracks of reads move to the blob store and are put back byte for byte when the turn is replayed.
+* **Persistent reasoning** (beta) [oa-persistent]: `reasoning.experimental.persistent.deadline: "24h"` (the only value), the hosted `clock` tool, no effort, `background: true`; the model works up to 24 hours on one turn. Not used (the bot does not use background mode).
+* **GPT-5.6 Sol** costs $5 / $0.50 cached / $30, cache writes $6.25 (30m) / $12.50 (12h): its promotional $4 / $20 ended November 30 and the pricing page shows the regular price.
+* **`gpt-5` is shut down** (2026-12-11, with gpt-5-mini, -nano and -pro [oa-deprec]; live: 404 `model_not_found`). `gpt-5.1` and `gpt-5.4-nano` shut down 2027-04-01.
+* **Fast is reported as `fast`**: live, a request with `service_tier: "priority"` gets a response reporting `"fast"` (earlier models echoed `priority`). The bot treats the two names as one tier, so it shows no tier change.
+* **chat-latest** now takes only `text.verbosity: "medium"`: `low` and `high` → 400 (live). The bot sends no verbosity to it.
+
+Docs and live tests differ:
+
+| Point | Docs | Live 2026-12-12 |
+|---|---|---|
+| Audio billing | 20 input tokens a second | about 23 (a voice note) |
+| `service_tier` reported for a `priority` request | not stated (Priority "renamed Fast mode") | `fast` |
+| `detail: "original"` on GPT-6.3 Astra | not in the vision guide's table | works: 4,330 tokens vs 2,940 at `high` |
+| chat-latest `text.verbosity` | `low`, `medium`, `high` | only `medium` |
+
+**UNVERIFIED** (needs a test with keys): a follow-up replaying a read whose video was uploaded again (renamed `file_id`s in the replayed calls), and whether OpenAI then withholds the earlier reasoning; a replayed `video_read_call_output` with its PCM and frames restored is accepted; video items in a streamed response; audio as MP3, M4A, WebM and WAV, and uploaded audio (`file_id`); the `audio_too_large` error; the Files API taking `expires_after.seconds: 2592000` with `purpose: user_data`.
 
 ## 2. Stateless multi-turn on OA (`store:false`)
 
@@ -417,12 +459,12 @@ event: response.completed            data: {"type":"response.completed","respons
 
 ### 6.3 Audio and video
 
-* **Audio input**: not in RSP ("Audio: Coming soon").
+* **Audio and video input in RSP**: GPT-6.3 Astra only (2026-12-11): `input_audio` and the hosted `video_read` tool, §1.6. Before that, and for other models:
   * Use CC with `gpt-audio-1.5`: content part `{"type":"input_audio","input_audio":{"data":"<b64>","format":"wav|mp3"}}`.
   * Audio output: `modalities:["text","audio"]` with `audio:{voice, format:"wav|mp3|flac|opus|pcm16|aac"}`.
   * Or transcribe first with `/v1/audio/transcriptions` (`gpt-transcribe`).
   * GPT-Live / Realtime are separate session APIs [oa-audio][oa-chat].
-* **Video input**: none for chat models. Only Sora/Videos generation exists [oa-models].
+* **Video input**: GPT-6.3 Astra's `video_read` (§1.6); no other chat model. Sora/Videos generation is separate [oa-models].
 
 ---
 
@@ -510,7 +552,7 @@ Sources: [oa-chat][oa-chat-stream][oa-migrate][oa-reasoning][oa-gpt6][oa-files].
 * **Endpoint**: `POST https://openrouter.ai/api/v1/responses` ("OpenResponses" format). This is the only `/responses` method; there is no GET, cancel, input_items, compact or input_tokens [or-oas][or-rsp].
   * Generation id: the `X-Generation-Id` header. Response ids look like `gen-…`/`resp_…` [or-stream].
   * Assistant messages in replayed history **must** carry `id` and `status` [or-rsp-basic].
-* **Model slugs**: `openai/gpt-6.2-astra`, `openai/gpt-6.2-sol` (and `-pro`; OpenAI the only provider, with `openai/fast` and `openai/ultrafast` endpoints, 2026-11-18), `openai/gpt-6-astra`, `openai/gpt-6.1-sol`, `openai/gpt-6.1-terra`, `openai/gpt-6-sol`, `openai/gpt-6-luna`, `openai/gpt-5.6-{sol,terra,luna}`, `openai/gpt-5.5`, `openai/gpt-5.4`, …
+* **Model slugs**: `openai/gpt-6.3-astra` (on the `openai` and `openai/fast` endpoints, 2026-12-12), `openai/gpt-6.2-astra`, `openai/gpt-6.2-sol` (and `-pro`; OpenAI the only provider, with `openai/fast` and `openai/ultrafast` endpoints, 2026-11-18), `openai/gpt-6-astra`, `openai/gpt-6.1-sol`, `openai/gpt-6.1-terra`, `openai/gpt-6-sol`, `openai/gpt-6-luna`, `openai/gpt-5.6-{sol,terra,luna}`, `openai/gpt-5.5`, `openai/gpt-5.4`, …
   * Pro variants: `openai/<model>-pro`, also selectable via `reasoning.mode:"pro"`.
   * Floating aliases: `~openai/gpt-{astra,sol,terra,luna,mini}-latest`.
   * `chat-latest` is `openai/gpt-chat-latest`.
@@ -685,7 +727,16 @@ OpenAI (all fetched 2026-11-11; the `.md` twins are at the same URL + `.md`):
 * [oa-flex] https://developers.openai.com/api/docs/guides/flex-processing
 * [oa-fast] https://developers.openai.com/api/docs/guides/fast-mode
 * [oa-ultrafast] https://developers.openai.com/api/docs/guides/ultrafast-mode
-* [oa-deprec] https://developers.openai.com/api/docs/deprecations
+* [oa-deprec] https://developers.openai.com/api/docs/deprecations (again 2026-12-12)
+
+Fetched 2026-12-12 (as `.md`):
+
+* [oa-gpt63] https://developers.openai.com/api/docs/models/gpt-6.3-astra, https://developers.openai.com/api/docs/guides/latest-model/gpt-6.3-astra ("Using GPT-6.3"), changelog entries of Dec 11
+* [oa-audio-in] https://developers.openai.com/api/docs/guides/audio-understanding
+* [oa-video] https://developers.openai.com/api/docs/guides/tools-video-understanding
+* [oa-files-api] https://developers.openai.com/api/reference/resources/files/methods/create
+* [oa-persistent] https://developers.openai.com/api/docs/guides/persistent-reasoning
+* [oa-pricing] and [oa-events] again (GPT-6.3 Astra rows, audio understanding, GPT-5.6 Sol's regular price; video items)
 
 OpenRouter (all fetched 2026-11-11):
 
