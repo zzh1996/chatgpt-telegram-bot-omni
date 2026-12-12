@@ -540,6 +540,45 @@ Released 2026-11-16, pay-as-you-go in Beijing (help.aliyun.com/zh/model-studio/q
 - OpenRouter: `qwen/qwen4-max` (canonical `qwen/qwen4-max-20261115`), Alibaba the only provider, efforts xhigh | high | low | none, default high.
 - Tested with real keys (2026-11-16): the legacy domain `dashscope.aliyuncs.com` serves it (its `/models` list does not show it yet); defaults, `+h`, `+l`, replay, `+s`, `+c`, an image with `vl_high_resolution_images`, OpenRouter all work.
 
+### 3.0a Updates of 2026-12-12
+
+Sources, fetched 2026-12-12 (help.aliyun.com/zh/model-studio): `model-depreciation`, `newly-released-models`, `qwen4-35b-a3b`, `deep-thinking`, `qwen-api-via-openai-chat-completions`, `qwen-api-via-openai-responses`, `qwen-code-interpreter`, `web-extractor`, `context-cache`, `model-pricing`, `video-generate-edit-model`, `happywan`, `happywan-prime`, `happywan-video-generation-api-reference`, `wan3-video-generation-api-reference`, `image-to-video-api-reference`; OpenRouter `GET /api/v1/models/qwen/qwen4-35b-a3b/endpoints`.
+
+**Retirements.** "部分历史老旧模型下线通知": offline on 2027-03-01, no new purchases from 2026-12-30 ("2027年3月1日下线的型号于2026年12月30日停止新购").
+- Ids of the bot's tables on that list: images `wan2.6-image`, `wan2.6-t2i`, `qwen-image-2.0-pro-2026-03-03`; video `happyhorse-1.0-t2v` / `-i2v` / `-r2v` / `-video-edit`, `wan2.7-t2v`, `wan2.7-r2v`, `wan2.7-videoedit`, `wan2.6-t2v`, `wan2.6-i2v-flash`, `wan2.6-r2v`, `wan2.6-r2v-flash`, and every `wan2.5-*`, `wan2.2-*` and `wanx2.1-*` id. All are removed (shutdown within 3 months), with the code only they used (the `image2video` first-and-last-frame endpoint, the older `size` / `reference_urls` protocols, the edit models).
+- `wan2.6-i2v` is on the list only for US Virginia's US deployment: it stays (older protocol, `img_url`).
+- The dated snapshots are removed too: `qwen3.8-max-0902` (and its alias `-2026-09-02`), `qwen3.7-max-2026-05-20` / `-06-08` / `-05-17`, `qwen3.7-plus-2026-05-26`, the dated `qwen-image-2.0(-pro)` ids, the dated `wan2.7-t2v` / `-i2v` / `-r2v` ids. `qwen3.7-max-preview` (undated, equal to the 2026-05-17 snapshot, thinking only) is still on the price list and the Responses model list: kept.
+- `qwen4-max-preview` went offline on 2026-11-25 (its Token Plan requests are routed to `qwen4-max`).
+
+**Qwen4-35B-A3B** (`qwen4-35b-a3b`, open weights, released 2026-12-04; MoE, 35B total, ~3B active):
+- Text, image and video in. Window 1,000,000; input 991K (983K thinking); output 128K (256K thinking); chain of thought 256K.
+- Hybrid thinking, on by default ("千问4（混合思考模式，默认开启思考模式）：qwen4-max、qwen4-35b-a3b"). `reasoning_effort` as Qwen4 Max: minimal, low → low; medium, high → high; xhigh, max → xhigh; none = off; default **high**. `thinking_budget` default 131,072 (1–4096 low, to 131,072 high, to 262,144 xhigh), not together with an effort. It is not in `preserve_thinking`'s list of models (qwen4-max is, default `true`); the bot sends `true` as for qwen4-max, and the live request with it succeeded (whether the replayed reasoning is used is not documented).
+- Function calling, structured output, web search, explicit and implicit cache. On the Responses model list (with `input_file` and explicit `cache_control`). The code interpreter page covers "Qwen3.5 及后续版本中的 Max、Plus、Flash 和开源模型", the web extractor page "Qwen4 开源系列".
+- Beijing, CNY per 1M (原价, one tier): input 0.4, output 2.4, cache hit 0.02; explicit cache creation 0.5 (5 min) / 0.8 (1 h), not used by the bot.
+- OpenRouter: `qwen/qwen4-35b-a3b`, text+image+video; Alibaba's endpoint $0.06 / $0.36 per 1M, 1,000,000 context, 131,072 max output, among many third-party hosts (the bot pins the first party).
+- Prefixes `q4s` / `oq4s`.
+
+**HappyWan** (`happywan`, `happywan-prime`, released 2026-12-07; `happywan-prime-us` is US only):
+- Alibaba's first recommendation for every video task ("通过文本提示词生成有声视频，优先推荐使用happywan"; likewise for image-to-video, first and last frames, references and editing). `happywan-prime`: "任务完成速度更快，能力与标准版对齐".
+- One model: text, first / last / first and last frame, references (`reference_image` ≤50, `reference_video` ≤10 and `reference_audio` ≤10, videos and audio ≤45 s in total each), edits and extensions. Frames exclude references; the reference kinds combine freely. `reference_task_type` auto (default) | reference | edit (ratio adaptive, duration -1) | extend (ratio adaptive, videos only); text and image-to-video must be auto.
+- Images: URL, OSS or base64; JPEG, PNG, BMP, WEBP, HEIC, HEIF, TIFF, GIF; sides 240–8000 px, ratio ≤8:1, ≤30 MB. Videos: URL or OSS only; mp4 / mov (H.264 / H.265), 2–45 s, 24–60 fps, ≤200 MB. Audio: URL, OSS or base64 (`data:audio/mp3;base64,…`); wav, mp3; 2–45 s; ≤15 MB.
+- Prompt ≤25,000 characters (longer is truncated); prompt or media required. No prompt rewriting, no seed.
+- Parameters: `resolution` 1080P (default) | 720P | 480P; `ratio` adaptive (default) | 21:9 | 16:9 | 4:3 | 1:1 | 3:4 | 9:16; `duration` -1 (default: the model picks, 2–45 s) or 2–45; `audio` true (default; "开关声音价格相同"); `return_last_frame` false; `output_format` mp4 | mov; `watermark` false (default). 24 fps.
+- Result: top-level `model` (the requested one); `usage` `duration` (input + output), `input_video_duration`, `output_video_duration`, `SR`, `fps`, `ratio` (may be outside the enum, e.g. 1259:540); no `served_model`.
+- Price, CNY per second by the output's resolution (480P / 720P / 1080P), input video and output seconds both billed: `happywan` 0.3 / 0.6 / 1.2 for both; `happywan-prime` input 0.27 / 0.54 / 1.08, output 0.45 / 0.9 / 1.8.
+- Domain: the reference says "HappyWan 系列模型仅支持业务空间专属域名（{WorkspaceId}.{region}.maas.aliyuncs.com）调用，不支持 DashScope 域名". Live (2026-12-12), a happywan task on `https://dashscope.aliyuncs.com` SUCCEEDED (2 s at 480P; usage `{"duration":2,"SR":480,"video_count":1,"output_video_duration":2,"input_video_duration":0,"fps":24,"ratio":"16:9"}`). The bot does not check the domain.
+- The bot: inputs as for Wan 3.0 (text; 1 image first frame; 2 first and last; 3+ or named images, any attached WAV / MP3 audio or a replied-to Alibaba video: references, `reference_task_type` left at auto); audio as base64 (a Telegram voice note is Ogg/Opus: an error, not converted). Prefixes `wv` / `wvp` (Wan 3.0 moved to `wv3` / `wvp3`).
+
+**Wan 3.0 prime downgrade.** "资源紧张时，个别任务可能以标准速率完成推理；系统将自动识别此类任务，并按标准速率的模型计费". `usage.served_model`: "实际提供服务的模型，用于计量计费，计费按该字段返回的模型计算", always present when the prime model was requested (`wan3.0-video-prime`, or `wan3.0-video` when downgraded). The bot prices the task by it and reports it as the served model.
+
+**Live results (real keys, 2026-12-12):**
+- `qwen4-35b-a3b`: Chat Completions with `preserve_thinking` and `vl_high_resolution_images` works and returns reasoning; Responses `web_search` and `code_interpreter` work; `web_extractor` alone returns 400 "The web_extractor tool must be executed with web_search tool" (the bot offers it only as `+su`).
+- The code interpreter still needs thinking: `+c` with thinking off returns 400 "Normal mode does not support Code interpreter. Please set enable_thinking to true." on `qwen4-max`, `qwen3.8-max` and `qwen3.7-max`, so the bot refuses `+c` with `e=none`.
+- `qwen4-max` on Responses: plain requests reported `cache_write_tokens: 0`, and the repeated request 20,224 cached tokens: the ordinary implicit cache, no write charge (no code change).
+- HappyWan on the legacy domain: works (above).
+
+**Audio input.** No chat model of the table takes audio: `qwen4-max`, `qwen4-35b-a3b`, `qwen3.8-max`, `qwen3.8-flash` and `qwen3.7-plus` take text, image and video, `qwen3.7-max` text only ("Non-Omni models ignore the audio track"); only the Omni models, which are not in the table, take audio. Audio files stay an error there.
+
 ### 3.1 API surfaces, regions, models
 | Surface | Path (on the base host) | Notes |
 |---|---|---|
