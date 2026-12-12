@@ -198,15 +198,19 @@ pub async fn prepare(
         settings.push(desc);
     }
 
-    if spec.per_part_media_resolution && (conv.media.image || conv.media.pdf || conv.media.video) {
+    let media = conv.media;
+    if spec.per_part_media_resolution && (media.image || media.pdf || media.video || media.office_high) {
         let mut m = Map::new();
-        if conv.media.image {
+        if media.image {
             m.insert("images".into(), json!(RES_ULTRA_HIGH));
         }
-        if conv.media.pdf {
+        if media.pdf {
             m.insert("PDFs".into(), json!(RES_HIGH));
         }
-        if conv.media.video {
+        if media.office_high {
+            m.insert("documents and slides".into(), json!(RES_HIGH));
+        }
+        if media.video {
             m.insert("video".into(), json!(RES_HIGH));
         }
         applied.push(Applied { source: "default".into(), patch: json!({"mediaResolution (per part)": m}) });

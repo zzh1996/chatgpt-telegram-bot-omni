@@ -419,7 +419,11 @@ pub fn card(s: &ModelSpec, budget: u64) -> crate::card::ModelCard {
     }
     c.row(INPUT, "takes", takes.join(", "));
     if s.per_part_media_resolution {
-        c.row(INPUT, "media resolution", "the highest: images ultra high, PDFs and video high (sent per part)");
+        c.row(
+            INPUT,
+            "media resolution",
+            "the highest: images ultra high; PDFs, video, documents and slides high (sent per part)",
+        );
     }
     if let Some(o) = s.image_out {
         c.row(OUTPUT, "sizes (size=)", o.sizes.join(", "));

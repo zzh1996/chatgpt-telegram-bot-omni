@@ -508,6 +508,7 @@ async fn media_goes_natively_at_the_highest_resolution() {
     let md = b.add(b"# Title", "text/markdown");
     let docx = b.add(b"PK\x03\x04", "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
     let ods = b.add(b"PK\x03\x04ods", "application/octet-stream");
+    let doc = b.add(b"\xd0\xcf\x11\xe0", "application/msword");
     let ogg = b.add(b"OggS", "audio/ogg");
     let mp4 = b.add(b"\0\0\0\x18ftypmp4", "video/mp4");
     let history = vec![user_turn(vec![
@@ -517,7 +518,7 @@ async fn media_goes_natively_at_the_highest_resolution() {
         file(rs, "main.rs"),
         file(md, "README.md"),
         file(docx.clone(), "report.docx"),
-        file(ods, "sheet.ods"),
+        file(ods.clone(), "sheet.ods"),
         file(ogg.clone(), "voice.ogg"),
         file(mp4.clone(), "clip.mp4"),
         Part::text("Compare all of these."),
@@ -542,9 +543,11 @@ async fn media_goes_natively_at_the_highest_resolution() {
     assert_eq!(parts[3]["inlineData"]["mimeType"], "text/plain");
     assert_eq!(parts[3]["inlineData"]["data"], b64("fn main() {} // 你好".as_bytes()));
     assert_eq!(parts[4]["inlineData"]["mimeType"], "text/markdown");
+    // Documents and slides at HIGH; not the spreadsheets, read as data.
     assert_eq!(parts[5]["inlineData"]["mimeType"], docx.mime);
-    assert!(parts[5].get("mediaResolution").is_none());
+    assert_eq!(parts[5]["mediaResolution"]["level"], "MEDIA_RESOLUTION_HIGH");
     assert_eq!(parts[6]["inlineData"]["mimeType"], "application/vnd.oasis.opendocument.spreadsheet");
+    assert!(parts[6].get("mediaResolution").is_none(), "a spreadsheet");
     assert_eq!(parts[7]["inlineData"]["mimeType"], "audio/ogg");
     assert!(parts[7].get("mediaResolution").is_none());
     assert_eq!(parts[8]["inlineData"]["mimeType"], "video/mp4");
@@ -553,6 +556,25 @@ async fn media_goes_natively_at_the_highest_resolution() {
     assert!(p.notes.iter().all(|n| n.starts_with("reasoning effort")), "{:?}", p.notes);
     let a = p.applied.iter().find(|a| a.patch.get("mediaResolution (per part)").is_some()).unwrap();
     assert_eq!(a.source, "default");
+    assert_eq!(a.patch["mediaResolution (per part)"]["documents and slides"], "MEDIA_RESOLUTION_HIGH");
+
+    // Gemini 4 reads them as page images ("at medium resolution" by default): HIGH.
+    let p = prep_full(&google(), "gemini-4-carbon", &[], &history, &[], &b, None).await.unwrap();
+    let parts = p.body["contents"][0]["parts"].as_array().unwrap().clone();
+    assert_eq!(parts[5]["inlineData"]["mimeType"], docx.mime);
+    assert_eq!(parts[5]["mediaResolution"]["level"], "MEDIA_RESOLUTION_HIGH");
+    assert!(parts[6].get("mediaResolution").is_none(), "a spreadsheet");
+    let a = p.applied.iter().find(|a| a.patch.get("mediaResolution (per part)").is_some()).unwrap();
+    assert_eq!(a.patch["mediaResolution (per part)"]["documents and slides"], "MEDIA_RESOLUTION_HIGH");
+    let only_sheet = vec![user_turn(vec![file(ods, "sheet.ods"), Part::text("?")])];
+    let p = prep_full(&google(), "gemini-4-carbon", &[], &only_sheet, &[], &b, None).await.unwrap();
+    assert!(!p.applied.iter().any(|a| a.patch.get("mediaResolution (per part)").is_some()), "{:?}", p.applied);
+    // The older formats too, on both.
+    let old_doc = vec![user_turn(vec![file(doc, "old.doc"), Part::text("?")])];
+    for model in ["gemini-4-neon", "gemini-3.6-flash"] {
+        let p = prep_full(&google(), model, &[], &old_doc, &[], &b, None).await.unwrap();
+        assert_eq!(p.body["contents"][0]["parts"][0]["mediaResolution"]["level"], "MEDIA_RESOLUTION_HIGH", "{model}");
+    }
 
     // Image models take no per-part media resolution and fewer kinds of input.
     let one = |part: Part| vec![user_turn(vec![part, Part::text("?")])];

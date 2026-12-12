@@ -19,8 +19,9 @@
 //!   video as `inlineData` (with the file name as `displayName`); text files
 //!   natively as text `inlineData` (`text/plain` unless their type is one
 //!   Google lists); YouTube links as `fileData.fileUri`. Media resolution:
-//!   the highest per-part level on Gemini 3/4 (images `ULTRA_HIGH`, PDFs and
-//!   video `HIGH`). A Telegram location is returned for
+//!   the highest per-part level on Gemini 3/4 (images `ULTRA_HIGH`; PDFs,
+//!   video and the Office/OpenDocument documents and slides `HIGH`:
+//!   [`office_high`]). A Telegram location is returned for
 //!   `toolConfig.retrievalConfig` (Google Maps grounding) and also goes as a
 //!   text part where it was ([`location_text`]): the model never sees
 //!   `latLng`, only the Maps tool does, and Google's own country hint (where
@@ -54,18 +55,20 @@ const TEXT_MIMES: &[&str] = &[
     "application/rtf",
 ];
 
-/// Office and OpenDocument files the API takes (document processing guide).
-const OFFICE: &[(&str, &str)] = &[
-    ("docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"),
-    ("doc", "application/msword"),
-    ("dotx", "application/vnd.openxmlformats-officedocument.wordprocessingml.template"),
-    ("odt", "application/vnd.oasis.opendocument.text"),
-    ("pptx", "application/vnd.openxmlformats-officedocument.presentationml.presentation"),
-    ("ppt", "application/vnd.ms-powerpoint"),
-    ("odp", "application/vnd.oasis.opendocument.presentation"),
-    ("xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
-    ("xls", "application/vnd.ms-excel"),
-    ("ods", "application/vnd.oasis.opendocument.spreadsheet"),
+/// Office and OpenDocument files the API takes (document processing guide):
+/// extension, MIME type, and whether it is a document or slides (Gemini 4
+/// reads those as page images) rather than a spreadsheet (read as data).
+const OFFICE: &[(&str, &str, bool)] = &[
+    ("docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", true),
+    ("doc", "application/msword", true),
+    ("dotx", "application/vnd.openxmlformats-officedocument.wordprocessingml.template", true),
+    ("odt", "application/vnd.oasis.opendocument.text", true),
+    ("pptx", "application/vnd.openxmlformats-officedocument.presentationml.presentation", true),
+    ("ppt", "application/vnd.ms-powerpoint", true),
+    ("odp", "application/vnd.oasis.opendocument.presentation", true),
+    ("xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", false),
+    ("xls", "application/vnd.ms-excel", false),
+    ("ods", "application/vnd.oasis.opendocument.spreadsheet", false),
 ];
 
 /// A Telegram location as the model reads it: `[Location sent by the user:
@@ -98,11 +101,24 @@ pub const RES_HIGH: &str = "MEDIA_RESOLUTION_HIGH";
 /// The Office/OpenDocument MIME type of a file, by type or extension.
 fn office_mime(mime: &str, filename: Option<&str>) -> Option<&'static str> {
     let m = mime.to_ascii_lowercase();
-    if let Some((_, t)) = OFFICE.iter().find(|(_, t)| *t == m) {
+    if let Some((_, t, _)) = OFFICE.iter().find(|(_, t, _)| *t == m) {
         return Some(t);
     }
     let ext = filename.and_then(|f| f.rsplit_once('.')).map(|(_, e)| e.to_ascii_lowercase())?;
-    OFFICE.iter().find(|(e, _)| *e == ext).map(|(_, t)| *t)
+    OFFICE.iter().find(|(e, _, _)| *e == ext).map(|(_, t, _)| *t)
+}
+
+/// Whether an Office/OpenDocument file of type `mime` goes at `HIGH`: the
+/// documents and slides (not the spreadsheets, read as data) on the models
+/// with per-part media resolution. Gemini 4 reads them as page images "at
+/// medium resolution" by default (about 560 tokens a page; the document
+/// processing guide, 2026-12-12), and `HIGH` is the highest for document pages
+/// (a one-page docx: 1,102 tokens instead of 520, answered right; tested
+/// 2026-12-12). Gemini 3 reads doc, ppt and odp as page images as well, and
+/// docx, dotx, odt and pptx as text and embedded images (`HIGH` there: not
+/// tested).
+pub fn office_high(spec: &ModelSpec, mime: &str) -> bool {
+    spec.per_part_media_resolution && OFFICE.iter().any(|(_, m, doc)| *m == mime && *doc)
 }
 
 /// Media sent with the request (for the settings / applied record).
@@ -113,6 +129,8 @@ pub struct MediaSeen {
     pub video: bool,
     pub audio: bool,
     pub office: bool,
+    /// Office/OpenDocument files sent at `HIGH` ([`office_high`]).
+    pub office_high: bool,
     pub text_file: bool,
 }
 
@@ -242,7 +260,10 @@ pub async fn convert(
                                 MediaClass::Pdf => (spec.inputs.pdf, "PDF", res(RES_HIGH), Some("application/pdf")),
                                 MediaClass::Video => (spec.inputs.video, "video", res(RES_HIGH), None),
                                 MediaClass::Audio => (spec.inputs.audio, "audio", None, None),
-                                MediaClass::Document => (spec.inputs.office, "Office/OpenDocument", None, office),
+                                MediaClass::Document => {
+                                    let high = office.is_some_and(|m| office_high(spec, m));
+                                    (spec.inputs.office, "Office/OpenDocument", high.then_some(RES_HIGH), office)
+                                }
                                 MediaClass::Text => (true, "text", None, None),
                                 MediaClass::Other => (false, blob.mime.as_str(), None, None),
                             };
@@ -263,7 +284,10 @@ pub async fn convert(
                                 MediaClass::Pdf => out.media.pdf = true,
                                 MediaClass::Video => out.media.video = true,
                                 MediaClass::Audio => out.media.audio = true,
-                                MediaClass::Document => out.media.office = true,
+                                MediaClass::Document => {
+                                    out.media.office = true;
+                                    out.media.office_high |= level.is_some();
+                                }
                                 _ => out.media.text_file = true,
                             }
                             flush(&mut text, &mut parts);
@@ -337,7 +361,9 @@ pub async fn convert(
                                     }
                                     let bytes = load(blobs, blob).await?;
                                     out.media.office = true;
-                                    parts.push(inline(mime, &bytes, fname));
+                                    let high = office_high(spec, mime);
+                                    out.media.office_high |= high;
+                                    parts.push(with_resolution(inline(mime, &bytes, fname), high.then_some(RES_HIGH)));
                                 }
                                 MediaClass::Audio => {
                                     if !spec.inputs.audio {
