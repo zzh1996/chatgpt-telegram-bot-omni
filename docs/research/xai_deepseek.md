@@ -295,7 +295,7 @@ FIM limits: **non-thinking only**, max 4K tokens. `echo` can't be combined with 
   * Request `{query (1–128 chars; site:, -site:, "…", lang:, after:, before: operators), count 1–50, ori_question, localization, need_content}`.
   * Result items `{rerank_score 0–3, title, url, snippet, summary, content, site_name, site_icon, date, authority 0–4}`.
 * **Fetch API** (`/v1/tools/fetch`): `{url}` → `{title, content(md)}`.
-* Search/Fetch pricing is **$0.75 / 1k successful requests each**. Tool-triggered searches are billed the same way. QPS limits: 100 (search) and 25 (fetch) [DSRCH][DPR].
+* Search/Fetch pricing is **$0.75 / 1k successful requests each**. Tool-triggered searches are billed the same way. QPS limits: 100 (search) and 25 (fetch) [DSRCH][DPR]. *No longer for tool-triggered ones: free since 2026-11-18 (§B11).*
 * For the bot's "official built-in tools only" rule: the standalone Search/Fetch APIs are official, but using them as a *client-side* function tool means local orchestration. Only the v4-pro server tool is truly built-in.
 
 ## B6. Multimodal
@@ -346,6 +346,25 @@ Error body: `{"error":{"message","type","param","code"}}`. The Anthropic endpoin
 ## B10. Async / resume
 
 None documented. There is no deferred mode, background mode, batch API, stored responses, or stream resume, and every API is stateless [DRSP][DMR]. In-flight work is lost on disconnect. Whether tokens generated before the disconnect are billed is **UNVERIFIED**. The only liveness aids are keep-alives and the 10-minute pre-inference timeout [DRL].
+
+## B11. Update 2026-12-12
+
+Re-checked on 2026-12-12 (the Chinese pages; sources below). **Live** marks the owner's own requests of that day.
+
+* **Model-triggered searches and fetches are free.** "自北京时间 2026 年 11 月 18 日 12:00 起，调用模型时触发的服务端搜索、网页抓取，其工具调用本身不再计费；工具返回的结果会拼接到模型上下文中参与推理，按模型 Token 用量计费" [DPR2]. The web tools guide agrees: "这些服务端工具不计费（文字搜索、图片搜索与网页抓取），只有模型 Token 用量计费" [DWT].
+  * This covers every route: the `deepseek-flash` web tools, the Messages `web_search` tool and the Responses `web_search` tool. That is 04:00 UTC on 2026-11-18; the token prices are unchanged.
+  * Only the standalone Search and Fetch APIs still cost 5 元 per 1,000 successful requests (§B5); the bot does not use them.
+  * `usage.server_tool_use` still counts the calls: `web_search_requests` and `web_fetch_requests` (result blocks, errors included), and `tool_search`, `tool_fetch` and `tool_image_search`. The Responses API leaves the field out when all are 0 [DWT].
+  * **Live:** 11 searches and 2 page fetches cost only their tokens, by the account balance.
+  * The bot: no search fee in the cost estimate or on the /model card ("free (their results count as input tokens)"); the counts stay in the usage, and so does the notice when Messages searches failed or came back empty.
+* **`latest_reminder`** (documented, **not adopted**). It is a message `{"role":"latest_reminder","content":"<date>,<weekday>,<location>,<platform>,<language>"}` placed right before the user message it belongs to; the docs' example is `"2026-11-09,星期一,新加坡,Web,中文"` [DLR].
+  * Platform is `App` or `Web`, and the location is optional.
+  * It works on Chat Completions and Messages, not on Responses.
+  * A reminder not followed by a user message, or in the wrong format, is a 400; content that is not a string is a 422.
+  * Earlier reminders should be sent again with the history, for cache hits.
+  * **Live:** the language is its native name, with the weekday written in that language: `"2026-12-12,星期六,北京,App,中文"` works, and so does `English`; `zh` and `Chinese` are rejected.
+
+Sources (fetched 2026-12-12), base `https://api-docs.deepseek.com`: [DPR2] /zh-cn/quick_start/pricing · [DWT] /zh-cn/guides/web_tools · [DLR] /zh-cn/guides/latest_reminder
 
 ---
 

@@ -1,13 +1,14 @@
 //! DeepSeek's own API on its domestic site (`https://api.deepseek.com`, as in
 //! the old bot); see docs/research/xai_deepseek.md Part B. Docs re-checked
-//! 2026-11-12 (api-docs.deepseek.com, `.md` pages).
+//! 2026-11-12 (api-docs.deepseek.com, `.md` pages) and 2026-12-12 (search
+//! billing).
 //!
 //! - **Chat Completions** (`POST /chat/completions`, dialect `deepseek.chat`)
 //!   for every request without web search: thinking on with
-//!   `reasoning_effort: "max"` by default (`e=low|high`; `e=none` turns
-//!   thinking off), an explicit `max_tokens` (the API defaults to 128K at
-//!   `max` and allows 384K), images at `detail: "original"` (deepseek-flash
-//!   only). No `user_id`: DeepSeek uses it to isolate the KV cache per user,
+//!   `reasoning_effort: "high"` by default ([`DEFAULT_EFFORT`], the API's own
+//!   default; `e=max|low`; `e=none` turns thinking off), an explicit
+//!   `max_tokens` (the API defaults to 128K at `max` and allows 384K), images
+//!   at `detail: "original"` (deepseek-flash only). No `user_id`: DeepSeek uses it to isolate the KV cache per user,
 //!   so people continuing one conversation in a group would stop sharing cache
 //!   hits (on flash a hit costs 1/50 of a miss); the old bot did not send it
 //!   either.
@@ -34,19 +35,20 @@
 //!   with its signature, the search call and its results). Assistant messages
 //!   carry text only on both endpoints: media other models generated in
 //!   earlier turns cannot be sent (an error says what).
-//! - **Searches**: `usage.server_tool_use` counts the billed ones: `tool_search`
-//!   (the Messages tool: successful non-empty calls; the web tools: the query
-//!   terms of each call that returned results), `tool_fetch` (pages fetched
-//!   from the web) and `tool_image_search`. On the Messages endpoint
-//!   `web_search_requests` counts every attempt: when some came back empty or
-//!   failed, a notice says how many.
+//! - **Searches**: free since 2026-11-18 12:00 Beijing time on every route
+//!   (pricing page; their results count as input tokens).
+//!   `usage.server_tool_use` still counts them: `tool_search` (the Messages
+//!   tool: successful non-empty calls; the web tools: the query terms of each
+//!   call that returned results), `tool_fetch` (pages fetched from the web)
+//!   and `tool_image_search`. On the Messages endpoint `web_search_requests`
+//!   counts every attempt: when some came back empty or failed, a notice says
+//!   how many.
 //! - **Finishes**: `content_filter` is a block (not retried);
 //!   `insufficient_system_resource` and `aborted` interrupt the answer, so
 //!   they are retryable failures.
 //! - **Cost**: the CNY price list with peak hours (Beijing time 9–12 and
 //!   14–18 on weekdays that are not Chinese public holidays, judged at the
-//!   request time), plus 5 CNY per 1000 billed searches, fetches and image
-//!   searches.
+//!   request time); searches, fetches and image searches add nothing.
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -85,11 +87,6 @@ pub(crate) const DEFAULT_EFFORT: &str = "high";
 /// versions select the same tool). `max_uses` is left at its default, which is
 /// also the cap (5).
 const SEARCH_TOOL: &str = "web_search_20260209";
-/// CNY per billed search, page fetch or image search (`usage.server_tool_use`
-/// `tool_search`, `tool_fetch`, `tool_image_search`): 5 CNY per 1000, the same
-/// at all hours (pricing page: "搜索（文字、图片）… 网页抓取 每 1,000 次 5元").
-pub const SEARCH_CNY: f64 = 0.005;
-
 /// A `+s` answer during which no search ran.
 const NO_SEARCH: &str = "no web search ran (the model decides)";
 
@@ -176,7 +173,7 @@ fn card(s: &'static ModelSpec, cny_per_usd: f64) -> crate::card::ModelCard {
     c.row(PRICE, "off-peak", card::token_price(Currency::Cny, &s.off_peak));
     c.row(PRICE, "peak", card::token_price(Currency::Cny, &s.peak));
     c.row(PRICE, "peak hours", "Beijing 9–12 and 14–18 on Chinese working days (judged at the request time)");
-    c.row(PRICE, "searches, fetches, image searches", format!("{} per 1,000 billed", card::cny(SEARCH_CNY * 1000.0)));
+    c.row(PRICE, "searches, fetches, image searches", "free (their results count as input tokens)");
     c.row(NOTES, "served by", s.serves);
     c.cny_rate(cny_per_usd);
     c
@@ -895,7 +892,7 @@ impl EventParser for MessagesParser {
         }
         let mut evs = self.inner.event(name, data)?;
         // `web_search_requests` counts every search attempt, `tool_search` the
-        // successful non-empty ones (what DeepSeek bills).
+        // successful non-empty ones.
         if ty == Some("message_delta")
             && let Some(n) = data.pointer("/usage/server_tool_use").and_then(failed_searches)
         {
@@ -987,17 +984,12 @@ pub fn error_from_json(err: &Value, http_status: Option<u16>, retry_after: Optio
 // ------------------------------------------------------------------ cost
 
 /// Estimated cost in USD: tokens at the peak or off-peak CNY price (cache hits,
-/// misses, output incl. reasoning) plus the billed searches, page fetches and
-/// image searches.
+/// misses, output incl. reasoning). Searches, page fetches and image searches
+/// the model runs are free since 2026-11-18 (their results are input tokens).
 pub fn estimate_cost(model: &str, u: &Usage, peak: bool, cny_per_usd: f64) -> Option<f64> {
     let s = model_spec(model)?;
     let price = if peak { s.peak } else { s.off_peak };
-    let tokens = price.cost(u)?;
-    let billed: u64 = ["tool_search", "tool_fetch", "tool_image_search"]
-        .iter()
-        .filter_map(|k| u.raw.pointer(&format!("/server_tool_use/{k}")).and_then(Value::as_u64))
-        .sum();
-    provider::usd(tokens + billed as f64 * SEARCH_CNY, Currency::Cny, cny_per_usd)
+    provider::usd(price.cost(u)?, Currency::Cny, cny_per_usd)
 }
 
 fn unix_now() -> i64 {
@@ -1323,22 +1315,26 @@ mod tests {
         assert_eq!(native["server_tool_calls"], steps);
         assert_eq!(replay_chat(&native)["server_tool_calls"][1]["calls"][0]["signature"], "SIG");
         assert!(replay_chat(&json!({"content": "x"})).get("server_tool_calls").is_none());
-        // Billed: the two query terms, at 5 CNY per 1000.
+        // Only the tokens are billed: the two query terms are free.
         let u = acc.usage.clone().unwrap();
         let tokens = (3541.0 * 2.0 + 3456.0 * 0.04 + 251.0 * 8.0) / 1e6;
-        assert!((estimate_cost("deepseek-flash", &u, true, 7.0).unwrap() - (tokens + 2.0 * 0.005) / 7.0).abs() < 1e-12);
+        assert!((estimate_cost("deepseek-flash", &u, true, 7.0).unwrap() - tokens / 7.0).abs() < 1e-12);
     }
 
-    /// Fetched pages and image searches are billed like searches.
+    /// Searches, fetched pages and image searches are free since 2026-11-18
+    /// (their results are billed as input tokens); the counts stay in the usage.
     #[test]
-    fn web_tool_fees() {
+    fn web_tools_are_free() {
         let u = Usage {
             input_tokens: Some(0),
             output_tokens: Some(0),
             raw: json!({"server_tool_use": {"tool_search": 3, "tool_fetch": 1, "tool_image_search": 2}}),
             ..Default::default()
         };
-        assert!((estimate_cost("deepseek-flash", &u, false, 7.0).unwrap() - 6.0 * 0.005 / 7.0).abs() < 1e-12);
+        assert_eq!(estimate_cost("deepseek-flash", &u, false, 7.0), Some(0.0));
+        let c = card(model_spec("deepseek-flash").unwrap(), 7.0);
+        let row = c.get(crate::card::PRICE, "searches, fetches, image searches");
+        assert_eq!(row, Some("free (their results count as input tokens)"));
     }
 
     #[tokio::test]
@@ -1706,8 +1702,8 @@ mod tests {
         assert_eq!(acc.notices, vec!["1 of 2 searches failed or returned nothing"]);
         let u = acc.usage.clone().unwrap();
         assert_eq!((u.input_tokens, u.cached_input_tokens, u.output_tokens), (Some(3168), Some(256), Some(52)));
-        // 2912 misses × 9 + 256 hits × 0.3 + 52 × 27 (peak, CNY/1M) + 1 search × 0.005 CNY.
-        let cny = (2912.0 * 9.0 + 256.0 * 0.3 + 52.0 * 27.0) / 1e6 + 0.005;
+        // 2912 misses × 9 + 256 hits × 0.3 + 52 × 27 (peak, CNY/1M); the search is free.
+        let cny = (2912.0 * 9.0 + 256.0 * 0.3 + 52.0 * 27.0) / 1e6;
         assert!((estimate_cost("deepseek-v4-pro", &u, true, 7.0).unwrap() - cny / 7.0).abs() < 1e-12);
         let native = p.inner.native_payload();
         assert_eq!(native["content"][0], json!({"type": "thinking", "thinking": "Search it.", "signature": "sig"}));
