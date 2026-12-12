@@ -167,6 +167,9 @@ delays_secs = [2, 10, 30, 60]  # wait before retry 1, 2, 3, …; the last value 
 name = ""
 spec = "openai:chat-latest"
 [[aliases]]
+name = "63"
+spec = "openai:gpt-6.3-astra"
+[[aliases]]
 name = "62"
 spec = "openai:gpt-6.2-astra"
 [[aliases]]
@@ -397,6 +400,9 @@ spec = "ark:doubao-seedance-2-0-mini-260615"
 [[aliases]]
 name = "o"
 spec = "openrouter:openai/gpt-chat-latest"
+[[aliases]]
+name = "o63"
+spec = "openrouter:openai/gpt-6.3-astra"
 [[aliases]]
 name = "o62"
 spec = "openrouter:openai/gpt-6.2-astra"

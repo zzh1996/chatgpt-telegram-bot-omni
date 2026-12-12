@@ -18,10 +18,10 @@
 //!   default `none` is the low-latency choice, too) with
 //!   `reasoning.summary: "detailed"` and `reasoning.context: "all_turns"`
 //!   (earlier turns' reasoning stays in context; the API default keeps only
-//!   the current turn's before GPT-5.6; GPT-5.2, 5.1 and 5 reject it); the full output budget
+//!   the current turn's before GPT-5.6; GPT-5.2 and 5.1 reject it); the full output budget
 //!   (`max_output_tokens`, which counts reasoning too); images at
 //!   `detail: "original"` where the vision guide documents it or a live test
-//!   shows it keeps more pixels (GPT-6.2, 6.1, 6 Sol and Luna), else `"high"`;
+//!   shows it keeps more pixels (GPT-6.3, 6.2, 6.1, 6 Sol and Luna), else `"high"`;
 //!   PDFs at `detail: "high"`. `chat-latest` documents no effort levels: only
 //!   the summary is requested, as the old bot did.
 //! - Left at OpenAI's defaults: `reasoning.mode`,
@@ -108,7 +108,7 @@ pub struct ModelSpec {
     /// `None`: no effort parameter.
     pub effort: Option<&'static str>,
     /// Takes `reasoning.context: "all_turns"` (live 2026-11-14: GPT-5.4 and
-    /// later, the pro models and chat-latest; GPT-5.2, 5.2-pro, 5.1 and 5 take
+    /// later, the pro models and chat-latest; GPT-5.2, 5.2-pro and 5.1 take
     /// only `auto` / `current_turn`).
     pub all_turns: bool,
     /// Takes `reasoning.summary`.
@@ -118,13 +118,11 @@ pub struct ModelSpec {
     /// `input_image.detail` sent: `original` where the vision guide documents
     /// it, or where a live test shows it keeps more pixels (GPT-6.2, 6.1, 6 Sol
     /// and 6 Luna, which its sizing table does not list, 2026-11-18: a
-    /// 2560×1440 image is 4,332 input tokens at `original`, 2,942 at `high`),
-    /// else `high`.
+    /// 2560×1440 image is 4,332 input tokens at `original`, 2,942 at `high`;
+    /// GPT-6.3 Astra 2026-12-12: 4,330 and 2,940), else `high`.
     pub image_detail: &'static str,
     /// Standard tier, prompts up to 272K input tokens (USD per 1M tokens).
     pub price: Price,
-    /// A dated change: from this Unix time (the response's `created_at`) on, this price.
-    pub price_from: Option<(i64, Price)>,
     /// Prompts over 272K input tokens bill the whole request at 2× input /
     /// cache and 1.5× output.
     pub long_context: bool,
@@ -168,7 +166,6 @@ const BASE: ModelSpec = ModelSpec {
     effort: Some("medium"),
     all_turns: true,
     price: price(0.0, 0.0, None, 0.0),
-    price_from: None,
     long_context: true,
     flex: true,
     fast: Some(2.0),
@@ -178,28 +175,23 @@ const BASE: ModelSpec = ModelSpec {
     reuse_checks: false,
 };
 
-/// 2026-12-01T00:00:00Z: GPT-5.6 Sol's promotional price ends.
-pub const DEC_1_2026: i64 = 1_796_083_200;
-
 /// 2027-03-01T00:00 Pacific (08:00 UTC): GPT-6.2's Ultrafast promotion ends
 /// ("3 times the Standard rate through February 28, 2027, and 6 times the
 /// Standard rate starting March 1, 2027 (Pacific time)").
 pub const MAR_1_2027_PACIFIC: i64 = 1_803_888_000;
 
 /// OpenAI's models, 2026-11-12; GPT-6.2 Astra and Sol (released 2026-11-17)
-/// 2026-11-18. Limits and reasoning levels: the model pages
-/// (docs/research/openai.md §1.1; GPT-6.2's levels as its 400 errors list
-/// them, its default as a response reports it); image `original` detail: the
-/// images and vision guide, or a live test (see `image_detail`); prices and
-/// tiers: developers.openai.com/api/docs/pricing (Standard, Flex, Fast and
-/// Ultrafast tables). GPT-6.2 has no Flex: the API answers 400 and points to
-/// background completion windows (`2h`/`8h`, not streamed; not used). `gpt-5.6-sol` is at its
-/// promotional price, "available until November 30, 2026"; the regular price
-/// is not published, but the model page calls the promotion "a 20% reduction
-/// in input pricing and a 33% reduction in output pricing": $5 / $0.50 /
-/// $6.25 / $30 from December 1 (UNCONFIRMED). Pro models list no cached-input price (billed
-/// as input). Regional (data residency) endpoints cost 10% more for models
-/// from 2026-03-05 on: not modeled.
+/// 2026-11-18; GPT-6.3 Astra (released 2026-12-11) and GPT-5.6 Sol's regular
+/// price (its promotion ended November 30) 2026-12-12. Limits and reasoning
+/// levels: the model pages (docs/research/openai.md §1.1; GPT-6.2's and 6.3's
+/// levels as their 400 errors list them, their default as a response reports
+/// it); image `original` detail: the images and vision guide, or a live test
+/// (see `image_detail`); prices and tiers: developers.openai.com/api/docs/pricing
+/// (Standard, Flex, Fast and Ultrafast tables). GPT-6.2 and 6.3 have no Flex:
+/// the API answers 400 and points to background completion windows
+/// (`2h`/`8h`, not streamed; not used). Pro models list no cached-input price
+/// (billed as input). Regional (data residency) endpoints cost 10% more for
+/// models from 2026-03-05 on: not modeled.
 pub const MODELS: &[ModelSpec] = &[
     // "Latest Instant model used in ChatGPT": no effort levels, no tiers, no Batch.
     ModelSpec {
@@ -213,6 +205,16 @@ pub const MODELS: &[ModelSpec] = &[
         flex: false,
         fast: None,
         cache_diagnostics: false,
+        ..BASE
+    },
+    // No `none` or `minimal` effort, no Flex, no Ultrafast (all 400, live 2026-12-12).
+    ModelSpec {
+        id: "gpt-6.3-astra",
+        efforts: Some(MAX_TO_LOW),
+        image_detail: "original",
+        price: price(8.0, 0.4, Some(10.0), 40.0),
+        flex: false,
+        reuse_checks: true,
         ..BASE
     },
     // No `none` effort, no Flex; Ultrafast 3× until March 1, 2027 (Pacific), 6× from then.
@@ -261,8 +263,7 @@ pub const MODELS: &[ModelSpec] = &[
         id: "gpt-5.6-sol",
         aliases: &["gpt-5.6"],
         image_detail: "original",
-        price: price(4.0, 0.4, Some(5.0), 20.0),
-        price_from: Some((DEC_1_2026, price(5.0, 0.5, Some(6.25), 30.0))),
+        price: price(5.0, 0.5, Some(6.25), 30.0),
         ..BASE
     },
     ModelSpec { id: "gpt-5.6-terra", image_detail: "original", price: price(2.0, 0.2, Some(2.5), 12.0), ..BASE },
@@ -357,17 +358,6 @@ pub const MODELS: &[ModelSpec] = &[
         all_turns: false,
         context: 400_000,
         efforts: Some(&["high", "medium", "low", "none"]),
-        price: price(1.25, 0.125, None, 10.0),
-        long_context: false,
-        cache_diagnostics: false,
-        ..BASE
-    },
-    ModelSpec {
-        id: "gpt-5",
-        effort: Some("medium"),
-        all_turns: false,
-        context: 400_000,
-        efforts: Some(&["high", "medium", "low", "minimal"]),
         price: price(1.25, 0.125, None, 10.0),
         long_context: false,
         cache_diagnostics: false,
@@ -671,7 +661,7 @@ impl OpenAi {
             ));
         }
         warnings.extend(conv.warnings);
-        // GPT-5.2, 5.1 and 5 take only `reasoning.context: current_turn`: OpenAI drops the
+        // GPT-5.2 and 5.1 take only `reasoning.context: current_turn`: OpenAI drops the
         // earlier answers' reasoning the bot sends back.
         let dropped = spec
             .filter(|s| s.efforts.is_some() && !s.all_turns && req.effort.as_deref() != Some("none"))
@@ -865,13 +855,6 @@ fn chat_card(s: &'static ModelSpec) -> crate::card::ModelCard {
     if s.long_context {
         c.row(PRICE, "over 272K input tokens", "input and cache ×2, output ×1.5, for the whole request");
     }
-    if let Some((from, q)) = s.price_from {
-        c.row(
-            PRICE,
-            format!("from {}", card::utc(from)),
-            format!("{} input, {} cached, {} output / 1M tokens", usd(q.input), usd(q.cached), usd(q.output)),
-        );
-    }
     if s.flex {
         c.row(PRICE, "tier=flex", times(0.5));
     }
@@ -904,17 +887,13 @@ const WEB_SEARCH_PER_CALL: f64 = 0.01;
 const CONTAINER_SESSION: f64 = 0.03;
 
 /// Estimated cost in USD of a finished response: tokens at the rates of the
-/// tier that served it (`service_tier` in the response; Fast reports
-/// `priority`) and of its context length, plus tool fees.
+/// tier that served it (`service_tier` in the response; Fast is reported as
+/// `priority` or `fast`) and of its context length, plus tool fees.
 pub fn estimate_cost(model: &str, response: &Value, u: &Usage) -> Option<f64> {
     let s = model_spec(model)?;
     let created = response.get("created_at").and_then(Value::as_i64).unwrap_or_else(|| {
         std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
     });
-    let price = match s.price_from {
-        Some((from, p)) if created >= from => p,
-        _ => s.price,
-    };
     let long = s.long_context && u.input_tokens? > LONG_CONTEXT_ABOVE;
     let scale = if long { Scale { input: 2.0, output: 1.5 } } else { Scale::ONE };
     let tier = match response.get("service_tier").and_then(Value::as_str) {
@@ -931,7 +910,7 @@ pub fn estimate_cost(model: &str, response: &Value, u: &Usage) -> Option<f64> {
         .pointer("/input_tokens_details/cache_write_tokens_details/ttl_12h_tokens")
         .and_then(Value::as_u64)
         .unwrap_or(0);
-    let tokens = wire::token_cost(&price, u, written_12h, scale.times(tier))?;
+    let tokens = wire::token_cost(&s.price, u, written_12h, scale.times(tier))?;
     Some(tokens + tool_fees(response) + image_tool_cost(response)?)
 }
 
@@ -1084,6 +1063,7 @@ mod tests {
         // OpenRouter ids of config/omni.example.toml → official ids.
         for (or, official) in [
             ("openai/gpt-chat-latest", "chat-latest"),
+            ("openai/gpt-6.3-astra", "gpt-6.3-astra"),
             ("openai/gpt-6.2-astra", "gpt-6.2-astra"),
             ("openai/gpt-6.2-sol", "gpt-6.2-sol"),
             ("openai/gpt-6.1-sol", "gpt-6.1-sol"),
@@ -1173,13 +1153,12 @@ mod tests {
             assert_eq!(p.body["reasoning"]["effort"], "medium", "{model}");
             assert!(p.notes[0].starts_with("reasoning effort is medium by default, not the highest"), "{model}");
         }
-        // `all_turns` where the API takes it (GPT-5.4 and later); 5.2, 5.1 and 5 reject it.
+        // `all_turns` where the API takes it (GPT-5.4 and later); 5.2 and 5.1 reject it.
         assert_eq!(prep("gpt-5.4", &[]).await.unwrap().body["reasoning"]["context"], "all_turns");
-        for model in ["gpt-5.2", "gpt-5.2-pro", "gpt-5.1", "gpt-5"] {
+        for model in ["gpt-5.2", "gpt-5.2-pro", "gpt-5.1"] {
             assert!(prep(model, &[]).await.unwrap().body["reasoning"].get("context").is_none(), "{model}");
         }
         assert_eq!(prep("gpt-5.5-pro", &[]).await.unwrap().body["reasoning"]["effort"], "high");
-        assert_eq!(prep("gpt-5", &[]).await.unwrap().body["reasoning"]["effort"], "medium");
         assert_eq!(prep("gpt-6.1-sol", &[flag("h")]).await.unwrap().body["reasoning"]["effort"], "max");
         assert!(prep("gpt-6.1-sol", &[flag("h")]).await.unwrap().notes.is_empty());
         assert_eq!(
@@ -1188,8 +1167,9 @@ mod tests {
             "6.1 Sol has no none"
         );
         assert_eq!(prep("gpt-6-luna", &[flag("l")]).await.unwrap().body["reasoning"]["effort"], "none");
-        // GPT-6.2 (live 2026-11-18): low…max, `medium` when none is sent (and its guide's starting point).
-        for model in ["gpt-6.2-astra", "gpt-6.2-sol"] {
+        // GPT-6.2 (live 2026-11-18) and 6.3 Astra (2026-12-12): low…max, `medium` when none is sent
+        // (and the guides' starting point).
+        for model in ["gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.2-sol"] {
             let p = prep(model, &[]).await.unwrap();
             assert_eq!(
                 p.body["reasoning"],
@@ -1244,6 +1224,8 @@ mod tests {
             );
         }
         assert!(!openai().knows("gpt-7-nova"));
+        // Shut down 2026-12-11 (the API answers 404 `model_not_found`): no longer in the table.
+        assert!(!openai().knows("gpt-5") && !openai().knows("gpt-5-2025-08-07"));
     }
 
     #[tokio::test]
@@ -1281,6 +1263,7 @@ mod tests {
             assert_eq!(prep(model, &[kv("tier", "ultrafast")]).await.unwrap().body["service_tier"], "ultrafast");
             assert_eq!(prep(model, &[kv("tier", "fast")]).await.unwrap().body["service_tier"], "fast");
         }
+        assert_eq!(prep("gpt-6.3-astra", &[kv("tier", "priority")]).await.unwrap().body["service_tier"], "priority");
         // default / auto change nothing.
         assert!(prep("gpt-6-sol", &[kv("tier", "default")]).await.unwrap().body.get("service_tier").is_none());
         // Presets apply under the user's options.
@@ -1311,7 +1294,7 @@ mod tests {
         );
         assert!(err("gpt-6-astra", &[kv("e", "none")]).await.contains("cannot turn reasoning off"));
         assert!(err("gpt-5.5", &[kv("e", "max")]).await.contains("levels: xhigh, high, medium, low, none"));
-        assert!(err("gpt-5", &[kv("e", "none")]).await.contains("cannot turn reasoning off"));
+        assert!(err("gpt-5.2-pro", &[kv("e", "none")]).await.contains("cannot turn reasoning off"));
         assert!(err("chat-latest", &[kv("e", "high")]).await.contains("has no reasoning effort levels via OpenAI"));
         assert_eq!(err("chat-latest", &[kv("v", "low")]).await, "`chat-latest` has no verbosity setting");
         assert!(err("gpt-6-sol", &[kv("v", "max")]).await.contains("levels: low, medium, high"));
@@ -1326,6 +1309,11 @@ mod tests {
                 "{model}"
             );
         }
+        // GPT-6.3 Astra: no Flex, no Ultrafast (both 400, live 2026-12-12), no `none` or `minimal`.
+        assert!(err("gpt-6.3-astra", &[kv("tier", "flex")]).await.ends_with("tiers: priority, fast"));
+        assert!(err("gpt-6.3-astra", &[kv("tier", "ultrafast")]).await.ends_with("tiers: priority, fast"));
+        assert!(err("gpt-6.3-astra", &[kv("e", "none")]).await.contains("cannot turn reasoning off"));
+        assert!(err("gpt-6.3-astra", &[kv("e", "minimal")]).await.contains("levels: max, xhigh, high, medium, low"));
         assert!(err("gpt-5.4-nano", &[kv("tier", "fast")]).await.contains("tiers: flex"));
         assert!(err("gpt-6-sol", &[kv("tier", "scale")]).await.contains("not available"));
         assert!(err("gpt-6-sol", &[kv("budget", "1000")]).await.contains("no reasoning token budget"));
@@ -1340,8 +1328,9 @@ mod tests {
         let (pdf, b2) = file("a.pdf", "application/pdf", b"%PDF");
         let blobs = MemBlobs(vec![b1, b2]);
         let history = vec![user(vec![img, pdf, Part::text("?")])];
-        // `original` where documented or measured (GPT-6.2, 6.1, 6 Sol and Luna: live 2026-11-18).
+        // `original` where documented or measured (GPT-6.2, 6.1, 6 Sol and Luna: live 2026-11-18; 6.3 Astra 2026-12-12).
         for (model, detail) in [
+            ("gpt-6.3-astra", "original"),
             ("gpt-6.2-astra", "original"),
             ("gpt-6.2-sol", "original"),
             ("gpt-6-astra", "original"),
@@ -1422,13 +1411,18 @@ mod tests {
         let r = json!({"output": [{"type": "web_search_call", "action": {"type": "search"}}, {"type": "web_search_call", "action": {"type": "open_page"}}]});
         assert!(close(estimate_cost("gpt-6-luna", &r, &usage(0, 0, 0, 0)).unwrap(), 0.01));
         assert!(estimate_cost("gpt-7", &std, &short).is_none());
-        // GPT-5.6 Sol: the promotional $4 / $20 until November 30, then $5 / $30
-        // (by the response's `created_at`).
-        let at = |t: i64| json!({"service_tier": "default", "created_at": t});
+        // GPT-5.6 Sol at its regular price (its promotion ended November 30, 2026): $5 / $0.50 / $30.
         let u = usage(200_000, 0, 0, 100_000);
-        assert!(close(estimate_cost("gpt-5.6-sol", &at(DEC_1_2026 - 1), &u).unwrap(), 0.8 + 2.0));
-        assert!(close(estimate_cost("gpt-5.6-sol", &at(DEC_1_2026), &u).unwrap(), 1.0 + 3.0));
-        assert!(close(estimate_cost("gpt-5.6", &at(DEC_1_2026), &usage(200_000, 200_000, 0, 0)).unwrap(), 0.1));
+        assert!(close(estimate_cost("gpt-5.6-sol", &std, &u).unwrap(), 1.0 + 3.0));
+        assert!(close(estimate_cost("gpt-5.6", &std, &usage(200_000, 200_000, 0, 0)).unwrap(), 0.1));
+        // GPT-6.3 Astra: as 6.2 Astra; Fast (reported as `fast` or `priority`) 2×, long context included.
+        let c = estimate_cost("gpt-6.3-astra", &std, &usage(200_000, 100_000, 50_000, 10_000)).unwrap();
+        assert!(close(c, (50_000.0 * 8.0 + 100_000.0 * 0.4 + 50_000.0 * 10.0 + 10_000.0 * 40.0) / 1e6), "{c}");
+        let long = usage(300_000, 100_000, 0, 10_000);
+        for tier in ["fast", "priority"] {
+            let c = estimate_cost("gpt-6.3-astra", &json!({"service_tier": tier}), &long).unwrap();
+            assert!(close(c, 2.0 * (200_000.0 * 16.0 + 100_000.0 * 0.8 + 10_000.0 * 60.0) / 1e6), "{tier}: {c}");
+        }
         // GPT-6.2's Ultrafast: 3× through February 28, 2027, 6× from March 1 (Pacific time).
         let ultra = |t: i64| json!({"service_tier": "ultrafast", "created_at": t});
         let u = usage(200_000, 0, 0, 0);
@@ -1804,6 +1798,20 @@ mod tests {
         let unknown = json!({"tools": [{"type": "image_generation", "model": "gpt-image-9"}],
             "tool_usage": {"image_gen": {"input_tokens": 1, "output_tokens": 1, "total_tokens": 2}}});
         assert!(estimate_cost("gpt-6-luna", &unknown, &usage(0, 0, 0, 0)).is_none());
+    }
+
+    #[test]
+    fn cards_say_what_each_model_costs() {
+        use crate::card::PRICE;
+        let astra = openai().card("gpt-6.3-astra").unwrap();
+        assert_eq!(astra.get(PRICE, "tier=priority / fast"), Some("×2"));
+        assert_eq!((astra.get(PRICE, "tier=flex"), astra.get(PRICE, "tier=ultrafast")), (None, None));
+        // GPT-5.6 Sol: one price, the regular one.
+        let s = openai().card("gpt-5.6-sol").unwrap();
+        assert_eq!(s.get(PRICE, "input"), Some("$5.00 / 1M tokens"));
+        assert_eq!(s.get(PRICE, "output"), Some("$30.00 / 1M tokens (reasoning included)"));
+        assert_eq!(s.get(PRICE, "cache write"), Some("$6.25 (30-minute cache), $12.50 (12-hour) / 1M tokens"));
+        assert!(s.sections.iter().flat_map(|x| &x.rows).all(|(l, _)| !l.starts_with("from ")));
     }
 
     #[tokio::test]

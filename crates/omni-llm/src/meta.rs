@@ -390,6 +390,16 @@ fn default_tier(t: &str) -> bool {
     matches!(t, "default" | "standard" | "auto" | "on_demand" | "standard_only" | "unspecified" | "")
 }
 
+/// Whether two tier names are the same tier. On the Responses APIs `priority`
+/// and `fast` are one: OpenAI renamed Priority processing to Fast mode
+/// (2026-07-30) and takes both names, and its responses report either one
+/// whichever was sent (live 2026-12-12: a request with `priority` reports
+/// `fast`), which is no change to show.
+fn same_tier(family: Family, requested: &str, served: &str) -> bool {
+    requested == served
+        || (family == Family::Responses && matches!((requested, served), ("priority", "fast") | ("fast", "priority")))
+}
+
 fn served(family: Family, c: &CallMeta, request: &Value, model: &str) -> Served {
     let r = &c.response;
     let mut out = Served::default();
@@ -414,7 +424,7 @@ fn served(family: Family, c: &CallMeta, request: &Value, model: &str) -> Served 
         }
     } else if let Some(t) = served_tier.map(norm_tier) {
         match &requested {
-            Some(req) if *req != t => out.tier = Some((Some(req.clone()), t)),
+            Some(req) if !same_tier(family, req, &t) => out.tier = Some((Some(req.clone()), t)),
             None if !default_tier(&t) => out.tier = Some((None, t)),
             _ => {}
         }
@@ -528,6 +538,21 @@ mod tests {
         assert_eq!(sv.model, None);
         assert_eq!(sv.tier, Some((Some("priority".into()), "default".into())));
         assert_eq!(c.served(&json!({}), "gpt-5.4-nano").tier, None);
+        // `priority` and `fast` are one tier under two names: a response reporting the other is no change.
+        let tier = |served: &str| {
+            feed(
+                "openai.responses",
+                &[json!({"type": "response.completed", "response": {"service_tier": served}})],
+                &[],
+            )
+        };
+        assert_eq!(tier("fast").served(&json!({"service_tier": "priority"}), "gpt-6.3-astra").tier, None);
+        assert_eq!(tier("priority").served(&json!({"service_tier": "fast"}), "gpt-5.5").tier, None);
+        assert_eq!(
+            tier("default").served(&json!({"service_tier": "fast"}), "gpt-6.3-astra").tier,
+            Some((Some("fast".into()), "default".into()))
+        );
+        assert_eq!(tier("fast").served(&json!({}), "gpt-6.3-astra").tier, Some((None, "fast".into())));
         // The response says which effort applied: shown when the request named none.
         let e = feed(
             "openai.responses",
