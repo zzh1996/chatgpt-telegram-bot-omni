@@ -9,47 +9,49 @@
 //! `qwen-image-api`, `qwen-image-edit-api`, `wan-image-generation-and-editing-
 //! api-reference`, `wan-image-generation-api-reference`, `text-to-image-v2-api-
 //! reference`, `z-image-api-reference`, `image-model`, `model-pricing`,
-//! `error-code`, `model-depreciation` / notice 118434).
+//! `error-code`, `model-depreciation` / notice 118434), the retirement notice
+//! checked again on 2026-12-12.
 //!
 //! - **Models** ([`MODELS`]): `qwen-image-3.0-pro` (Alibaba's first
 //!   recommendation for generating and editing), `qwen-image-3.0`,
 //!   `qwen-image-2.1-pro` / `-turbo` (up to 10 references; transparent output
-//!   when the prompt asks), the early `qwen-image-2.0(-pro)` ids, `wan2.7-image
-//!   (-pro)` (4K text-to-image on pro), `wan2.6-image` (editing: 1–4 images),
-//!   `wan2.6-t2i`, `z-image-turbo` (one image). The Qwen-Image 1.x ids
-//!   (`qwen-image`, `-plus`, `-max`, `-edit…`) were shut down on 2026-10-10.
+//!   when the prompt asks), the early `qwen-image-2.0(-pro)`, `wan2.7-image
+//!   (-pro)` (4K text-to-image on pro), `z-image-turbo` (one image); undated
+//!   ids only. The Qwen-Image 1.x ids (`qwen-image`, `-plus`, `-max`, `-edit…`)
+//!   were shut down on 2026-10-10; `wan2.6-image`, `wan2.6-t2i` and
+//!   `qwen-image-2.0-pro-2026-03-03` go offline on 2027-03-01 (no new
+//!   purchases from 2026-12-30) and are not offered.
 //! - **Conversation**: as for Seedream (one request = the new message's text
 //!   and images; a reply to a generated image sends that image first, then the
 //!   attached ones; earlier messages are not sent).
 //! - **Defaults** (D3, D79, the owner): the largest size where every size
 //!   costs the same (Qwen-Image 3.0 / 2.x text-to-image 2048*2048, edits keep
 //!   the input's aspect at the model's size; Wan 2.7 `4K` (pro,
-//!   text-to-image) / `2K`; wan2.6-image `2K`; wan2.6-t2i 1440*1440; z-image
-//!   2048*2048); Qwen-Image 3.0 pro, whose sizes above 2,250,000 pixels cost
-//!   double, gets the model's own size (`ar=` alone: the largest of that ratio
-//!   within 2,250,000 pixels) and a note naming `+size=2K`. `n: 1` sent
-//!   explicitly (Wan 2.6's default is 4), `watermark: false`, thinking on where
-//!   the model has it (`enable_thinking`, Wan 2.7 `thinking_mode` for
-//!   text-to-image). z-image's "智能思考" rewriting (`prompt_extend`, which
-//!   doubles its price) is off, Alibaba's default, with a note; `rewrite=on`
-//!   turns it on. Alibaba's prompt rewriting on Qwen-Image and Wan 2.6
-//!   (`prompt_extend`, default on and recommended there) stays at its default:
-//!   no option turns it off. Moderation is always on ("所有 prompt … 都会经过内容安全审核"; the
+//!   text-to-image) / `2K`; z-image 2048*2048); Qwen-Image 3.0 pro, whose
+//!   sizes above 2,250,000 pixels cost double, gets the model's own size
+//!   (`ar=` alone: the largest of that ratio within 2,250,000 pixels) and a
+//!   note naming `+size=2K`. `n: 1` sent explicitly (also Alibaba's default),
+//!   `watermark: false`, thinking on where the model has it
+//!   (`enable_thinking`, Wan 2.7 `thinking_mode` for text-to-image). z-image's
+//!   "智能思考" rewriting (`prompt_extend`, which doubles its price) is off,
+//!   Alibaba's default, with a note; `rewrite=on` turns it on. Alibaba's
+//!   prompt rewriting on Qwen-Image (`prompt_extend`, default on and
+//!   recommended there) stays at its default: no option turns it off.
+//!   Moderation is always on ("所有 prompt … 都会经过内容安全审核"; the
 //!   `X-DashScope-DataInspection` header adds a paid check, it removes none).
 //! - **Options**: `size=1K` `2K` `4K` (Wan tiers; elsewhere a size of about
 //!   that many pixels), `ar=` (pixels of that ratio within the model's limits),
 //!   `n=` (Qwen-Image 1–6, Wan 1–4), `e=none` (thinking off), `rewrite=`
 //!   (z-image's `prompt_extend`). Not mapped (no
 //!   option): negative prompt, seed, Wan 2.7 image sets, colour palettes and
-//!   box selection, Qwen's agent rewriting, wan2.6-image's text-and-image
-//!   (streamed) mode.
+//!   box selection, Qwen's agent rewriting.
 //! - **Output**: PNG links valid 24 hours, downloaded by the bot; z-image's
 //!   rewritten prompt (when it differs from the prompt sent) and reasoning are
 //!   shown in order.
 //! - **Cost**: CNY per image from `model-pricing` (Beijing list prices):
 //!   Qwen 3.0 inputs ¥0.02 each; outputs 3.0-pro ¥0.25 (≤2,250,000 px) /
 //!   ¥0.5, 3.0 ¥0.18, 2.1-pro ¥0.25, 2.1-turbo ¥0.1, 2.0-pro ¥0.5, 2.0 ¥0.2,
-//!   wan2.7-image-pro ¥0.50, wan2.7-image / 2.6 ¥0.20, z-image ¥0.1 / ¥0.2
+//!   wan2.7-image-pro ¥0.50, wan2.7-image ¥0.20, z-image ¥0.1 / ¥0.2
 //!   with `prompt_extend` ("按输入图像和成功生成的图像张数计费").
 
 use std::time::Duration;
@@ -84,9 +86,8 @@ pub enum Thinking {
 #[derive(Debug, Clone, Copy)]
 pub struct Spec {
     pub id: &'static str,
-    /// Input images: at most, and at least (wan2.6-image edits only).
+    /// Input images: at most.
     pub max_refs: usize,
-    pub min_refs: usize,
     /// `size` tiers (Wan); empty: pixels only.
     pub tiers: &'static [&'static str],
     /// Pixels per tier (1:1).
@@ -117,8 +118,6 @@ pub struct Spec {
 
 const P512: u64 = 512 * 512;
 const P768: u64 = 768 * 768;
-const P1280: u64 = 1280 * 1280;
-const P1440: u64 = 1440 * 1440;
 const P2048: u64 = 2048 * 2048;
 const P4096: u64 = 4096 * 4096;
 /// "面积≤2,250,000为`qima_output_1k`，面积>2,250,000为`qima_output_2k`".
@@ -127,7 +126,6 @@ const QIMA_1K: u64 = 2_250_000;
 const QWEN3: Spec = Spec {
     id: "",
     max_refs: 3,
-    min_refs: 0,
     tiers: &[],
     tier_pixels: &[],
     pixels: (P512, P2048),
@@ -155,7 +153,6 @@ const WAN27_TIERS: &[(&str, u64)] = &[("1K", 1024 * 1024), ("2K", P2048), ("4K",
 const WAN27: Spec = Spec {
     id: "",
     max_refs: 9,
-    min_refs: 0,
     tiers: &["1K", "2K"],
     tier_pixels: WAN27_TIERS,
     pixels: (P768, P2048),
@@ -172,7 +169,7 @@ const WAN27: Spec = Spec {
     rewrite: false,
 };
 
-/// Alibaba's image models in Beijing (2026-11-13).
+/// Alibaba's image models in Beijing (2026-11-13; retirements checked 2026-12-12).
 pub const MODELS: &[Spec] = &[
     // Larger than 2,250,000 pixels costs double: the model's own size by default (D79).
     Spec { id: "qwen-image-3.0-pro", default_t2i: None, output_cny: &[(QIMA_1K, 0.25), (u64::MAX, 0.5)], ..QWEN3 },
@@ -180,11 +177,7 @@ pub const MODELS: &[Spec] = &[
     Spec { id: "qwen-image-2.1-pro", output_cny: &[(u64::MAX, 0.25)], ..QWEN21 },
     Spec { id: "qwen-image-2.1-turbo", output_cny: &[(u64::MAX, 0.1)], ..QWEN21 },
     Spec { id: "qwen-image-2.0-pro", ..QWEN20 },
-    Spec { id: "qwen-image-2.0-pro-2026-06-22", ..QWEN20 },
-    Spec { id: "qwen-image-2.0-pro-2026-04-22", ..QWEN20 },
-    Spec { id: "qwen-image-2.0-pro-2026-03-03", ..QWEN20 },
     Spec { id: "qwen-image-2.0", output_cny: &[(u64::MAX, 0.2)], ..QWEN20 },
-    Spec { id: "qwen-image-2.0-2026-03-03", output_cny: &[(u64::MAX, 0.2)], ..QWEN20 },
     // "wan2.7-image-pro文生图最高支持4096x4096分辨率" (text-to-image, not image sets).
     Spec {
         id: "wan2.7-image-pro",
@@ -195,33 +188,9 @@ pub const MODELS: &[Spec] = &[
         ..WAN27
     },
     Spec { id: "wan2.7-image", ..WAN27 },
-    // Editing mode (`enable_interleave: false`, the default): 1–4 images; "1K" ≈ 1280*1280.
-    Spec {
-        id: "wan2.6-image",
-        max_refs: 4,
-        min_refs: 1,
-        tier_pixels: &[("1K", P1280), ("2K", P2048)],
-        max_ratio: 4,
-        thinking: Thinking::None,
-        ..WAN27
-    },
-    Spec {
-        id: "wan2.6-t2i",
-        max_refs: 0,
-        tiers: &[],
-        tier_pixels: &[],
-        pixels: (P1280, P1440),
-        pixels_edit: (P1280, P1440),
-        max_ratio: 4,
-        default_t2i: Some("1440*1440"),
-        default_edit: None,
-        thinking: Thinking::None,
-        ..WAN27
-    },
     Spec {
         id: "z-image-turbo",
         max_refs: 0,
-        min_refs: 0,
         tiers: &[],
         tier_pixels: &[],
         pixels: (P512, P2048),
@@ -306,9 +275,7 @@ pub fn card(s: &'static Spec) -> crate::card::ModelCard {
     if s.max_n > 1 {
         c.row(OUTPUT, "images per request (n=)", format!("1 to {}", s.max_n));
     }
-    let refs =
-        if s.min_refs > 0 { format!("{} to {}", s.min_refs, s.max_refs) } else { format!("up to {}", s.max_refs) };
-    c.row(INPUT, "input images", refs);
+    c.row(INPUT, "input images", format!("up to {}", s.max_refs));
     if s.input_cny > 0.0 {
         c.row(PRICE, "per input image", card::cny(s.input_cny));
     }
@@ -571,12 +538,6 @@ pub async fn prepare(
             } else {
                 format!("`{model}` takes at most {} input images; this request has {}", s.max_refs, ins.images.len())
             }));
-        }
-        if ins.images.len() < s.min_refs {
-            return Err(err(format!(
-                "`{model}` edits images: it needs {}–{} input images (attach or reply to one)",
-                s.min_refs, s.max_refs
-            )));
         }
         let mut set = |k: &str, v: Value, by_user: bool, what: Option<String>| {
             parameters.insert(k.into(), v.clone());

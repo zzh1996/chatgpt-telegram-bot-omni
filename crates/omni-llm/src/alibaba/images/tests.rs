@@ -100,11 +100,13 @@ async fn defaults_are_the_largest_size_one_image_thinking_no_watermark() {
     let p = prep("qwen-image-3.0", &[]).await.unwrap();
     assert_eq!((p.body["parameters"]["size"].as_str(), p.notes.len()), (Some("2048*2048"), 0));
     assert!(ali().knows("wan2.7-image-pro") && ali().knows("z-image-turbo"));
-    // Wan 2.7 pro: 4K text-to-image; wan2.6-t2i: n 1 (its default is 4), the largest size.
+    // Wan 2.7: 4K text-to-image on pro, 2K otherwise; Qwen-Image 2.0 (no thinking switch): the largest size.
     let p = prep("wan2.7-image-pro", &[]).await.unwrap();
     assert_eq!(p.body["parameters"], json!({"size": "4K", "n": 1, "thinking_mode": true, "watermark": false}));
-    let p = prep("wan2.6-t2i", &[]).await.unwrap();
-    assert_eq!(p.body["parameters"], json!({"size": "1440*1440", "n": 1, "watermark": false}));
+    let p = prep("wan2.7-image", &[]).await.unwrap();
+    assert_eq!(p.body["parameters"], json!({"size": "2K", "n": 1, "thinking_mode": true, "watermark": false}));
+    let p = prep("qwen-image-2.0", &[]).await.unwrap();
+    assert_eq!(p.body["parameters"], json!({"size": "2048*2048", "n": 1, "watermark": false}));
     // z-image: its paid "智能思考" rewriting off (Alibaba's default) with a note; `rewrite=on` turns it on.
     let p = prep("z-image-turbo", &[]).await.unwrap();
     assert_eq!(p.body["parameters"], json!({"size": "2048*2048", "prompt_extend": false}));
@@ -132,7 +134,7 @@ async fn options_per_model() {
     let size = |p: &Prepared| p.body["parameters"]["size"].as_str().map(str::to_string);
     assert_eq!(size(&prep("qwen-image-3.0", &[kv("ar", "16:9")]).await.unwrap()).as_deref(), Some("2720*1536"));
     assert_eq!(size(&prep("qwen-image-2.1-pro", &[kv("size", "1K")]).await.unwrap()).as_deref(), Some("1024*1024"));
-    assert_eq!(size(&prep("wan2.6-t2i", &[kv("ar", "16:9")]).await.unwrap()).as_deref(), Some("1920*1072"));
+    assert_eq!(size(&prep("wan2.7-image", &[kv("ar", "16:9")]).await.unwrap()).as_deref(), Some("2720*1536"));
     assert_eq!(size(&prep("wan2.7-image", &[kv("size", "1K")]).await.unwrap()).as_deref(), Some("1K"));
     assert_eq!(
         size(&prep("wan2.7-image-pro", &[kv("size", "4K"), kv("ar", "9:16")]).await.unwrap()).as_deref(),
@@ -141,7 +143,7 @@ async fn options_per_model() {
     let e = prep("wan2.7-image", &[kv("size", "4K")]).await.unwrap_err().message;
     assert!(e.contains("sizes: 1K, 2K"), "{e}");
     assert!(prep("qwen-image-3.0", &[kv("ar", "9:1")]).await.unwrap_err().message.contains("1:8 to 8:1"));
-    assert!(prep("wan2.6-t2i", &[kv("size", "4K")]).await.unwrap_err().message.contains("not available"));
+    assert!(prep("qwen-image-3.0", &[kv("size", "4K")]).await.unwrap_err().message.contains("not available"));
 
     assert_eq!(prep("qwen-image-3.0-pro", &[kv("n", "6")]).await.unwrap().body["parameters"]["n"], 6);
     assert!(prep("qwen-image-3.0-pro", &[kv("n", "7")]).await.unwrap_err().message.contains("1–6"));
@@ -156,15 +158,26 @@ async fn options_per_model() {
     );
     // z-image's rewriting is `rewrite=`, not reasoning (owner, 2026-11-14).
     assert!(prep("z-image-turbo", &[kv("e", "none")]).await.unwrap_err().message.contains("cannot turn reasoning off"));
-    assert!(prep("wan2.6-t2i", &[kv("e", "none")]).await.unwrap_err().message.contains("cannot turn reasoning off"));
+    assert!(
+        prep("qwen-image-2.0", &[kv("e", "none")]).await.unwrap_err().message.contains("cannot turn reasoning off")
+    );
     assert!(prep("qwen-image-3.0", &[kv("e", "high")]).await.is_err());
     for (opt, what) in [(kv("q", "hd"), "(`q=`)"), (kv("bg", "transparent"), "(`bg=`)"), (flag("s"), "web search")] {
         let e = prep("qwen-image-3.0", &[opt]).await.unwrap_err().message;
         assert!(e.contains(what), "{e}");
     }
     assert!(prep("qwen-image-3.0", &[flag("i")]).await.unwrap_err().message.contains("without `+i`"));
-    // Not in the table (retired, task-only and unknown ids alike): not supported, their price is unknown.
-    for id in ["qwen-image-plus", "wan2.5-t2i-preview", "qwen-image-4.0"] {
+    // Not in the table (retired, retiring, dated, task-only and unknown ids alike): not supported.
+    for id in [
+        "qwen-image-plus",
+        "wan2.5-t2i-preview",
+        "wan2.6-image",
+        "wan2.6-t2i",
+        "qwen-image-2.0-pro-2026-03-03",
+        "qwen-image-2.0-pro-2026-06-22",
+        "qwen-image-2.0-2026-03-03",
+        "qwen-image-4.0",
+    ] {
         let e = prep(id, &[]).await.unwrap_err().message;
         assert_eq!(
             e,
@@ -214,10 +227,8 @@ async fn edits_and_inputs() {
             .message
             .contains("only without input images")
     );
-    // Text-to-image only models, and the editing-only one.
-    assert!(prep_with("wan2.6-t2i", &[], &history, &blobs).await.unwrap_err().message.contains("no input image"));
-    assert!(prep("wan2.6-image", &[]).await.unwrap_err().message.contains("needs 1–4 input images"));
-    assert!(prep_with("wan2.6-image", &[], &history, &blobs).await.is_ok());
+    // A text-to-image only model.
+    assert!(prep_with("z-image-turbo", &[], &history, &blobs).await.unwrap_err().message.contains("no input image"));
     // Limits and other inputs.
     let mut parts = vec![Part::text("x")];
     parts.extend((0..4).map(|_| attached.clone()));
