@@ -429,7 +429,9 @@ fn served(family: Family, c: &CallMeta, request: &Value, model: &str) -> Served 
     {
         out.model = Some(m.to_string());
     }
-    let requested = request.get("service_tier").and_then(Value::as_str).map(norm_tier).filter(|t| t != "auto");
+    // A default tier asked for is none asked for: OpenRouter requests always name one (`default`),
+    // which its Messages API reports as `standard`.
+    let requested = request.get("service_tier").and_then(Value::as_str).map(norm_tier).filter(|t| !default_tier(t));
     if family == Family::Messages && request.get("speed").and_then(Value::as_str) == Some("fast") {
         // Claude fast mode is the bot's `tier fast`.
         if let Some(sp) = s(r, &["usage", "speed"]).filter(|sp| *sp != "fast") {
@@ -608,6 +610,21 @@ mod tests {
         assert_eq!(sv.notes, vec!["rate limit nearly used up: 3 of 50 requests left, resets 2026-11-13T00:00:01Z"]);
         let fast = c.served(&json!({"speed": "fast"}), "claude-opus-5-5");
         assert_eq!(fast.tier, Some((Some("fast".into()), "standard".into())));
+    }
+
+    #[test]
+    fn a_default_tier_asked_for_is_none_asked_for() {
+        let req = json!({"service_tier": "default"});
+        let msg = json!({"type": "message_start", "message": {"id": "gen-1", "model": "anthropic/claude-opus-5.5", "content": [],
+            "usage": {"input_tokens": 4, "service_tier": "standard"}}});
+        assert_eq!(feed("openrouter.messages", &[msg], &[]).served(&req, "anthropic/claude-opus-5.5").tier, None);
+        let chunk = |tier: Value| json!({"id": "gen-2", "model": "moonshotai/kimi-k3.1-pro", "service_tier": tier, "choices": []});
+        let served =
+            |tier: Value| feed("openrouter.chat", &[chunk(tier)], &[]).served(&req, "moonshotai/kimi-k3.1-pro").tier;
+        assert_eq!(served(Value::Null), None);
+        assert_eq!(served(json!("default")), None);
+        // Served by a priority endpoint all the same: said.
+        assert_eq!(served(json!("priority")), Some((None, "priority".into())));
     }
 
     #[test]

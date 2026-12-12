@@ -445,6 +445,8 @@ fn flush_answer(out: &mut Vec<RBlock>, answer: &mut String, citations: &mut Vec<
     answer.clear();
     let mut seen = std::collections::HashSet::new();
     let mut sources: Vec<Citation> = Vec::new();
+    // Where each source is in `sources`, by URL (or title and passage).
+    let mut at: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
     let mut suggestions: Vec<(String, String)> = Vec::new();
     for c in citations.drain(..) {
         if let Some(sg) = c.extra.as_ref().and_then(|e| e.get("searchSuggestion")) {
@@ -463,8 +465,18 @@ fn flush_answer(out: &mut Vec<RBlock>, answer: &mut String, citations: &mut Vec<
             }
             None => continue,
         };
-        if seen.insert(key) {
-            sources.push(c);
+        match at.get(&key) {
+            // A page quoted anywhere in the answer is a cited one.
+            Some(&i) if uncited(&sources[i]) && !uncited(&c) => {
+                if let Some(e) = sources[i].extra.as_mut().and_then(|e| e.as_object_mut()) {
+                    e.remove("uncited");
+                }
+            }
+            Some(_) => {}
+            None => {
+                at.insert(key, sources.len());
+                sources.push(c);
+            }
         }
     }
     if !sources.is_empty() {
@@ -489,6 +501,9 @@ fn flush_answer(out: &mut Vec<RBlock>, answer: &mut String, citations: &mut Vec<
                 };
                 if let Some(at) = citation_place(c) {
                     line = RText::Concat(vec![line, RText::plain(format!(" · {at}"))]);
+                }
+                if uncited(c) {
+                    line = RText::Concat(vec![line, RText::plain(" · uncited")]);
                 }
                 let mut blocks = vec![RBlock::Paragraph(line)];
                 if let Some(q) = c.cited_text.as_deref().map(str::trim).filter(|q| !q.is_empty()) {
@@ -547,6 +562,12 @@ fn plain_title(t: &str) -> String {
         out = out.replace(e, c);
     }
     out
+}
+
+/// A page the model consulted but did not quote (OpenRouter's `uncited: true`):
+/// listed like the others, marked.
+fn uncited(c: &Citation) -> bool {
+    c.extra.as_ref().and_then(|e| e.get("uncited")).and_then(|v| v.as_bool()) == Some(true)
 }
 
 /// Where in a cited document the passage is, when the provider says: a page
@@ -1691,6 +1712,44 @@ mod tests {
             }
             b => panic!("{b:?}"),
         }
+    }
+
+    /// Pages consulted but not quoted (OpenRouter's `uncited: true`) are listed like the
+    /// others, marked; a page quoted elsewhere in the answer is a cited one.
+    #[test]
+    fn uncited_sources_are_marked() {
+        let cite = |url: &str, title: &str, uncited: bool| Citation {
+            url: Some(url.into()),
+            title: Some(title.into()),
+            extra: uncited.then(|| serde_json::json!({"uncited": true})),
+            ..Default::default()
+        };
+        let citations = vec![
+            cite("https://a.example", "A", true),
+            cite("https://c.example", "C", false),
+            cite("https://e.example", "E", true),
+            cite("https://a.example", "A", false),
+        ];
+        let parts = vec![Part::Text { text: "answer".into(), citations }];
+        let blocks = compose(&input(&parts, Status::Done));
+        let items = blocks
+            .iter()
+            .find_map(|b| match b {
+                RBlock::Details { title, blocks, .. } if title.to_plain() == "📚 Sources · 3" => match &blocks[0] {
+                    RBlock::OrderedList { items, .. } => Some(items.clone()),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .unwrap();
+        let lines: Vec<String> = items
+            .iter()
+            .map(|i| match &i.blocks[0] {
+                RBlock::Paragraph(t) => t.to_plain(),
+                b => panic!("{b:?}"),
+            })
+            .collect();
+        assert_eq!(lines, ["A", "C", "E · uncited"]);
     }
 
     #[test]

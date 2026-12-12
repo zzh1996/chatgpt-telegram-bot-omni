@@ -88,7 +88,7 @@ pub fn body(model: &str, messages: Vec<Value>, plan: &super::options::Plan) -> V
         .tools
         .iter()
         .filter_map(|t| match t {
-            crate::request::Tool::Search => Some(super::options::search_tool()),
+            crate::request::Tool::Search => Some(super::options::search_tool(plan)),
             crate::request::Tool::Fetch => Some(super::options::fetch_tool()),
             crate::request::Tool::Code
             | crate::request::Tool::Maps
@@ -428,26 +428,18 @@ impl ChunkParser {
             let mut cites = Vec::new();
             for a in anns {
                 self.annotations.push(a.clone());
-                if a.get("type").and_then(Value::as_str) == Some("url_citation") {
-                    let c = a.get("url_citation").unwrap_or(a);
-                    cites.push(Citation {
-                        url: c.get("url").and_then(Value::as_str).map(str::to_string),
-                        title: c.get("title").and_then(Value::as_str).map(str::to_string),
-                        cited_text: c.get("content").and_then(Value::as_str).map(str::to_string),
-                        range: match (
-                            c.get("start_index").and_then(Value::as_u64),
-                            c.get("end_index").and_then(Value::as_u64),
-                        ) {
-                            (Some(a), Some(b)) => Some((a as usize, b as usize)),
-                            _ => None,
-                        },
-                        extra: None,
-                    });
-                } else if a.get("type").and_then(Value::as_str) == Some("file") {
-                    let name = a.pointer("/file/name").and_then(Value::as_str).unwrap_or("file");
-                    evs.push(StreamEvent::Notice(format!(
-                        "⚠️ OpenRouter parsed {name} itself (file-parser annotation present) — the model did not read the original file"
-                    )));
+                match a.get("type").and_then(Value::as_str) {
+                    Some("url_citation") => cites.push(url_citation(a.get("url_citation").unwrap_or(a))),
+                    Some("web_search_citation") => {
+                        cites.push(web_search_citation(a.get("web_search_citation").unwrap_or(a)))
+                    }
+                    Some("file") => {
+                        let name = a.pointer("/file/name").and_then(Value::as_str).unwrap_or("file");
+                        evs.push(StreamEvent::Notice(format!(
+                            "⚠️ OpenRouter parsed {name} itself (file-parser annotation present) — the model did not read the original file"
+                        )));
+                    }
+                    _ => {}
                 }
             }
             if !cites.is_empty() {
@@ -557,6 +549,37 @@ impl ChunkParser {
 
     pub fn any_output(&self) -> bool {
         self.any_output
+    }
+}
+
+/// A `url_citation` as a source: the object inside the annotation on Chat
+/// Completions, the annotation itself on Responses. OpenRouter adds the
+/// passage (`content`) and `uncited: true` for a page "consulted rather than
+/// quoted in the answer", which is kept so the sources can say so.
+pub(super) fn url_citation(c: &Value) -> Citation {
+    Citation {
+        url: c.get("url").and_then(Value::as_str).map(str::to_string),
+        title: c.get("title").and_then(Value::as_str).map(str::to_string),
+        cited_text: c.get("content").and_then(Value::as_str).map(str::to_string),
+        range: match (c.get("start_index").and_then(Value::as_u64), c.get("end_index").and_then(Value::as_u64)) {
+            (Some(a), Some(b)) => Some((a as usize, b as usize)),
+            _ => None,
+        },
+        extra: (c.get("uncited").and_then(Value::as_bool) == Some(true)).then(|| json!({"uncited": true})),
+    }
+}
+
+/// OpenRouter's `web_search_citation` (Chat Completions): a search result the
+/// answer quotes, with its title (or null) and the quoted text. Its
+/// `encrypted_index` means nothing to a reader; it stays in the native
+/// annotations.
+fn web_search_citation(c: &Value) -> Citation {
+    Citation {
+        url: c.get("url").and_then(Value::as_str).map(str::to_string),
+        title: c.get("title").and_then(Value::as_str).map(str::to_string),
+        cited_text: c.get("cited_text").and_then(Value::as_str).map(str::to_string),
+        range: None,
+        extra: None,
     }
 }
 
@@ -741,5 +764,33 @@ mod tests {
             .unwrap();
         assert!(evs.iter().any(|e| matches!(e, StreamEvent::Image { mime, .. } if mime == "image/png")));
         assert!(evs.iter().any(|e| matches!(e, StreamEvent::Citations(c) if c[0].url.as_deref() == Some("https://a"))));
+    }
+
+    /// OpenRouter's citation shapes (`ChatAnnotation` in its OpenAPI, 2026-12-12): a
+    /// `url_citation` consulted but not quoted (`uncited: true`), and `web_search_citation`
+    /// with a null title. Every one becomes a source; nothing is dropped.
+    #[test]
+    fn uncited_pages_and_web_search_citations_are_sources() {
+        let mut p = ChunkParser::default();
+        let evs = p
+            .chunk(&json!({"choices": [{"index": 0, "delta": {"annotations": [
+                {"type": "url_citation", "url_citation": {"url": "https://a.example", "title": "A", "start_index": 0, "end_index": 0,
+                    "content": "consulted page", "uncited": true}},
+                {"type": "url_citation", "url_citation": {"url": "https://b.example", "title": "B", "start_index": 3, "end_index": 9}},
+                {"type": "web_search_citation", "web_search_citation": {"url": "https://c.example", "title": null,
+                    "cited_text": "the quoted passage", "encrypted_index": "EiQ…"}},
+                {"type": "web_search_citation", "web_search_citation": {"url": "https://d.example", "title": "D"}}
+            ]}}]}))
+            .unwrap();
+        let [StreamEvent::Citations(c)] = &evs[..] else { panic!("{evs:?}") };
+        let urls: Vec<&str> = c.iter().filter_map(|c| c.url.as_deref()).collect();
+        assert_eq!(urls, ["https://a.example", "https://b.example", "https://c.example", "https://d.example"]);
+        assert_eq!(c[0].extra, Some(json!({"uncited": true})));
+        assert_eq!(c[0].cited_text.as_deref(), Some("consulted page"));
+        assert_eq!((c[1].extra.clone(), c[1].range), (None, Some((3, 9))));
+        assert_eq!((c[2].title.clone(), c[2].cited_text.as_deref()), (None, Some("the quoted passage")));
+        assert_eq!((c[3].title.as_deref(), c[3].cited_text.clone()), (Some("D"), None));
+        // The annotations themselves are kept for replay, opaque index included.
+        assert_eq!(p.native_payload()["annotations"][2]["web_search_citation"]["encrypted_index"], "EiQ…");
     }
 }

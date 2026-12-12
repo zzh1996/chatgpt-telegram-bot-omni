@@ -159,7 +159,7 @@ pub fn body(model: &str, system: Option<Value>, messages: Vec<Value>, plan: &Pla
         .tools
         .iter()
         .filter_map(|t| match t {
-            Tool::Search => Some(search_tool()),
+            Tool::Search => Some(search_tool(plan)),
             Tool::Fetch => Some(fetch_tool()),
             Tool::Code | Tool::Maps | Tool::Image | Tool::XSearch => None, // rejected by validation
         })

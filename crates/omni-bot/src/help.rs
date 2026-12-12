@@ -431,7 +431,7 @@ Arr!
         body: r#"- **First line**: the platform and the model. While the answer is being written its icon moves on with every update; 🤖 when it is done. An answer in several messages says which part each one is: `part 1/3` once it is done (`part 1` while it is written).
 - **💭 Reasoning**: the model's reasoning. While it thinks, the title also says what it is thinking about.
 - **🔧** tool calls (searches, code, pages read) with readable results. Several in a row are grouped: `💭 2 · 🔧 1`.
-- **📚 Sources**: the links the answer cites.
+- **📚 Sources**: the links the answer cites; pages the model looked at but did not quote are marked `uncited`.
 - **ℹ️** a note from me, e.g. that a search was asked for but none ran.
 - **Small text at the end**: settings, tokens, cost and time, then how the platform actually served the request.{BOLD_COST}
 - **⚠️** errors, with the full original error. I retry on my own only when the error can pass by itself (overload, rate limits, server trouble, timeouts), never after a refusal, a bad request, an unknown model or a used-up balance: tap 🔁 Retry for those. Earlier attempts are folded above.
@@ -468,7 +468,7 @@ Long reasoning and tool calls are shortened to their latest part, with a note at
         body_zh: r#"- **第一行**：平台和模型。回答还在写时，这里的图标随每次更新变化；写完是 🤖。分成几条消息的回答，每条都写它是第几部分：写完后是 `part 1/3`（还在写时是 `part 1`）。
 - **💭 Reasoning**：模型的推理。模型思考时，标题后面还会写它此刻在想什么。
 - **🔧** 工具调用（搜索、代码、读取的网页），结果是可读的形式。连续的几段会合成一组：`💭 2 · 🔧 1`。
-- **📚 Sources**：回答引用的链接。
+- **📚 Sources**：回答引用的链接；模型看过、但没有引用的网页标着 `uncited`。
 - **ℹ️** 我加的提示，例如要求了搜索、但这次没有搜索。
 - **末尾的小字**：设置、token、费用和耗时，然后是平台实际怎么处理这个请求的。{BOLD_COST}
 - **⚠️** 错误，附带完整的原始错误。只有过一会儿可能自己好的错误（过载、限流、服务器故障、超时）我才自动重试；拒答、请求有误、找不到模型、余额用完都不自动重试，需要时点 🔁 Retry。之前的尝试折叠在上面。

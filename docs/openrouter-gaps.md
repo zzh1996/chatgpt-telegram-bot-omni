@@ -78,11 +78,11 @@
 | `web_search` 的部分参数 | `filters.blocked_domains`、`external_web_access`（只用缓存/离线）、`return_token_budget`、图片搜索（`search_content_types` + `image_settings`） | 任何 `web_search`/`web_search_preview` 工具都会被提升为 `openrouter:web_search`，只带 OR 自己的参数：后三者没有，`excluded_domains` 对 OpenAI 原生搜索被静默忽略 | OA§3.1, OA§10.2, OR§5.1–5.2 |
 | `image_generation` 托管工具 | 聊天模型在回答中调用 OpenAI 自己的出图工具（gpt-image 系列），结果为 `image_generation_call` 项 | RSP 实测发送 `{"type":"image_generation"}` 后，返回的是 `openrouter:image_generation` 项：被替换成 OR 自己执行的出图工具，不是 OpenAI 的 | 实测 2026-11-11（`gpt-6-luna`） |
 | 错误原因 | 坏图片等请求错误由 OpenAI 返回明确的 400 | RSP 实测：损坏的 PNG 返回 HTTP 200 后 `response.failed`，`code: server_error`、`error_type: provider_unavailable`、"Provider returned an empty response"——真实原因被替换，看起来像临时故障，bot 无法区分而会自动重试 | 实测 2026-11-11（`gpt-6-luna`；fixture `rsp_bad_image_openai`） |
+| 完整来源列表 | `include: ["web_search_call.action.sources"]` 返回搜索用到的全部来源（含没被引用的）；图片搜索的结果用 `web_search_call.results` 取回 | 搜索由 OR 的 server tool 发起，结果统一为 `url_citation`；RSP 带上来源的 include，返回的 sources 列表是空的。图片搜索本身就发不出去（见上一行） | OA§10.1, OA§11, OR§5.4, 实测 2026-12-12 |
 | `code_interpreter` 的执行输出和生成的文件 | `include: ["code_interpreter_call.outputs"]` 返回执行日志和图片输出；生成的文件（图表等）经 `container_file_citation` + 容器文件接口下载 | 工具本身能透传并执行，但：CC 的流里没有任何 `code_interpreter_call` 项（只有加密推理，index 中间有缺口）；RSP 能看到 `code` 和 `container_id`，带了 `include` 后 `outputs` 仍是 `null`；回答里只有 `sandbox:/mnt/data/…` 链接，没有可下载的途径 | 实测 2026-11-11（`gpt-6-luna`，CC 与 RSP 各一次） |
 
 **疑似缺口（待实测）**
 
-- **完整来源列表与图片结果**：官方用 `include` 的 `web_search_call.action.sources`、`web_search_call.results` 取回。OR RSP 的 `include` 枚举没有这两项；搜索又由 OR 的 server tool 发起，结果统一为 `url_citation`。测：RSP 带上这两个 include。（OA§10.1, OA§11, OR§5.4）
 - **CC 独有参数与 logprobs**：官方 CC 有 `seed`、`stop`、`logit_bias`、penalty、`prediction`（Responses 都没有），effort 为 `none` 时还能取 logprobs。OR 把 CC 请求转成上游 Responses，而 OR RSP 的 `include` 也没有 `message.output_text.logprobs`。这些参数是被丢弃、被拒，还是会让 OR 改走上游 CC（音频输出只在 CC 上有，说明 OR 有时会走 CC），未知。测：CC 带 `seed`、`stop`、`logprobs`（如 `gpt-6.1-terra` + `e=none`），看 echo 和响应。（OA§1.2–1.3, OA§9, 实测 2026-11-11）
 - **托管工具（经 RSP 原样透传）**：
   - `code_interpreter`、hosted `shell` 生成的文件，官方可经 `container_file_citation` 下载；OR 的 annotation schema 没有这个类型，OR 的 `/containers` 只服务 OR 自己的沙箱，BYOK 也没有经 OR 下载的途径；
@@ -142,7 +142,7 @@
 
 | 功能 | 官方 API 能做什么 | 为什么 OpenRouter 做不到 | 来源 |
 |---|---|---|---|
-| 搜索的部分功能 | `web_search` 的 `enable_image_understanding`、`enable_image_search`；单独使用 `x_search` | `openrouter:web_search` 不暴露前两者；X 搜索只能作为原生 web search 的 `x_search` 参数一起开启 | XD§A5, XD§C3, OR§5.1 |
+| 搜索的部分功能 | `web_search` 的 `enable_image_understanding`、`enable_image_search`；单独使用 `x_search`（bot 的 `+x`） | `openrouter:web_search` 不暴露前两者；X 搜索只能作为原生 web search 的 `x_search` 参数一起开启，所以 bot 经 OR 只接受 `+sx`（发 `x_search: {}`），单独 `+x` 报错 | XD§A5, XD§C3, OR§5.1, OR§12.4 |
 | Imagine 图片与视频 | 图片编辑最多 5 张参考图，支持 21:9 与 5:2 比例，还有 `grok-imagine-image` 1.0；视频支持参考图/参考音频、关键帧、编辑、延长 | OR 的 `grok-imagine-image-2.0` 最多 3 张参考图、没有 21:9/5:2，1.0 不在目录；视频只有文生视频和首帧图生视频，`allowed_passthrough_parameters: []` | XD§A6, XD§C1, XD§D1 |
 
 **疑似缺口（待实测）**

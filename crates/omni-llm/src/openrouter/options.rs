@@ -139,6 +139,9 @@ impl RouteCaps for OrCaps<'_> {
         match tool {
             // Only the provider's own search (the endpoint maps it to a native tool).
             Tool::Search => self.all_pinned_have("openrouter:web_search"),
+            // xAI's X search: an opt-in of xAI's native web search (`parameters.x_search`), so
+            // only with `+s` ([`plan`]).
+            Tool::XSearch => author == "x-ai" && self.all_pinned_have("openrouter:web_search"),
             // OpenAI's hosted code_interpreter is passed through on the Responses skin.
             Tool::Code => author == "openai" && self.dialect == Dialect::Responses,
             Tool::Fetch => self.all_pinned_have("openrouter:web_fetch"),
@@ -146,7 +149,6 @@ impl RouteCaps for OrCaps<'_> {
             Tool::Maps => false,
             // OpenRouter replaces OpenAI's image_generation tool with its own (D28).
             Tool::Image => false,
-            Tool::XSearch => false,
         }
     }
 
@@ -370,6 +372,11 @@ pub fn plan(
     auto_max_tokens: Option<u64>,
 ) -> Result<Plan, String> {
     request::validate(model, req, caps)?;
+    // OpenRouter sends xAI's X search only along with its web search, as an option of the search
+    // tool (owner, 2026-12-12: an error, not web search added unasked).
+    if req.tools.contains(&Tool::XSearch) && !req.tools.contains(&Tool::Search) {
+        return Err("on OpenRouter, X search (`+x`) runs only as part of web search: add `+s`".into());
+    }
     let mut described = Vec::new();
     let mut applied = Vec::new();
     let src = |by_user: bool| if by_user { "option" } else { "default" };
@@ -490,15 +497,22 @@ pub fn routing(plan: &Plan, fidelity: &FidelityConfig) -> Value {
     if fidelity.disable_context_compression {
         v["plugins"] = json!([{"id": "context-compression", "enabled": false}]);
     }
-    if let Some(t) = &plan.tier {
-        v["service_tier"] = json!(t);
-    }
+    // No tier asked for: the default one, sent. Left out, it is `auto` (the Responses schema's
+    // default), where the priority endpoints of open-weight models compete for the request at
+    // their higher price, and a workspace's default tier would fill it in. The Messages API takes
+    // the same values (OpenRouter's service tier guide); `standard` is only what it reports.
+    v["service_tier"] = json!(plan.tier.as_deref().unwrap_or("default"));
     v
 }
 
-/// The provider's own web search (never a fallback engine).
-pub fn search_tool() -> Value {
-    json!({"type": "openrouter:web_search", "parameters": {"engine": "native"}})
+/// The provider's own web search (never a fallback engine); with `+x`, xAI's X
+/// search too (`x_search: {}`: OpenRouter's opt-in, without filters).
+pub fn search_tool(plan: &Plan) -> Value {
+    let mut t = json!({"type": "openrouter:web_search", "parameters": {"engine": "native"}});
+    if plan.tools.contains(&Tool::XSearch) {
+        t["parameters"]["x_search"] = json!({});
+    }
+    t
 }
 
 /// The provider's own URL fetching (Anthropic `web_fetch`).
@@ -667,6 +681,81 @@ mod tests {
         assert_eq!(p.image_size, None);
         assert_eq!(p.notes, ["image size is 1K by default, not the largest (4K); add +size=4K"]);
         assert_eq!(p.context, None, "not an OpenAI model");
+    }
+
+    /// `+x` on OpenRouter: xAI's models only, and only with `+s` (owner, 2026-12-12).
+    #[test]
+    fn x_search_only_inside_web_search() {
+        let i: ModelInfo = serde_json::from_value(json!({"id": "x-ai/grok-4.7",
+            "reasoning": {"supported_efforts": ["xhigh", "high", "medium", "low"], "mandatory": true}}))
+        .unwrap();
+        let eps =
+            vec![ep("xai", json!({"openrouter:web_search": {"type": "web_search"}})), ep("amazon-bedrock", json!({}))];
+        let caps = |model: &'static str, pinned: &str| OrCaps {
+            model,
+            info: Some(&i),
+            endpoints: &eps,
+            pinned: vec![pinned.into()],
+            dialect: dialect_for(model),
+        };
+        let go = |caps: &OrCaps<'_>, flags: &str| {
+            let user = request::parse(&[OptionToken::Flag(flags.into())]).unwrap();
+            let (req, _) = resolved(caps, user.clone());
+            plan(caps.model, Some(&i), caps, &req, &user, None)
+        };
+        let grok = caps("x-ai/grok-4.7", "xai");
+        assert_eq!(
+            go(&grok, "x").unwrap_err(),
+            "on OpenRouter, X search (`+x`) runs only as part of web search: add `+s`"
+        );
+        let p = go(&grok, "sx").unwrap();
+        assert_eq!(p.described, ["effort high", "web search", "X search"]);
+        assert_eq!(
+            search_tool(&p),
+            json!({"type": "openrouter:web_search", "parameters": {"engine": "native", "x_search": {}}})
+        );
+        let body = super::super::responses::body("x-ai/grok-4.7", vec![], &p);
+        assert_eq!(body["tools"], json!([search_tool(&p)]), "one tool: X search is part of it");
+        // +s alone never searches X.
+        let p = go(&grok, "s").unwrap();
+        assert_eq!(search_tool(&p), json!({"type": "openrouter:web_search", "parameters": {"engine": "native"}}));
+        // An endpoint without xAI's native search; other vendors' models.
+        let bedrock = caps("x-ai/grok-4.7", "amazon-bedrock");
+        assert_eq!(
+            go(&bedrock, "x").unwrap_err(),
+            "OpenRouter does not support X search (`+x`) for `x-ai/grok-4.7` — the official API has it"
+        );
+        assert_eq!(
+            go(&caps("openai/gpt-6.1-sol", "xai"), "sx").unwrap_err(),
+            "`openai/gpt-6.1-sol` has no X search (`+x`)"
+        );
+    }
+
+    /// The default tier is sent when none is asked for (under OpenRouter's `auto` a priority
+    /// endpoint may serve, at its higher price); the footer does not show it.
+    #[test]
+    fn the_default_tier_is_sent_explicitly() {
+        let i = info(&["max", "high", "medium", "low", "none"]);
+        let eps = vec![ep("openai", json!({})), ep("openai/flex", json!({}))];
+        let caps = OrCaps {
+            model: "openai/gpt-6.1-sol",
+            info: Some(&i),
+            endpoints: &eps,
+            pinned: vec!["openai".into()],
+            dialect: Dialect::Responses,
+        };
+        let tier = |opts: &[OptionToken]| {
+            let user = request::parse(opts).unwrap();
+            let (req, _) = resolved(&caps, user.clone());
+            let p = plan("openai/gpt-6.1-sol", Some(&i), &caps, &req, &user, None).unwrap();
+            (routing(&p, &FidelityConfig::standard())["service_tier"].clone(), p.described)
+        };
+        assert_eq!(tier(&[]), (json!("default"), vec!["effort medium".to_string()]));
+        for t in ["default", "auto"] {
+            assert_eq!(tier(&[OptionToken::KeyValue("tier".into(), t.into())]).0, "default", "{t}");
+        }
+        let (sent, described) = tier(&[OptionToken::KeyValue("tier".into(), "flex".into())]);
+        assert_eq!((sent, described.last().unwrap().as_str()), (json!("flex"), "tier flex"));
     }
 
     #[test]

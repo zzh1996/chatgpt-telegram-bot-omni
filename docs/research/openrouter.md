@@ -402,6 +402,7 @@ All engine fees come on top of tokens ([ws]). Zero-completion insurance does **n
 * **CC stream:** the chunk shape is **UNVERIFIED** in the official docs; the third-party client [go-or] models it as `delta.annotations` on stream chunks.
 * **RSP:** `output_text.annotations:[{"type":"url_citation","url","title","start_index","end_index","content"?}]`. Streaming adds `response.output_text.annotation.added` (`annotation`, `annotation_index`, `content_index`, `item_id`, `output_index`), plus `response.web_search_call.in_progress|searching|completed` and output items of type `openrouter:web_search` ([rsp-ws], [oas]).
 * **Usage:** `usage.server_tool_use_details:{web_search_requests, tool_calls_requested, tool_calls_executed}` ([ws], [oas]). `/generation` adds `num_search_results`, `web_search_engine` ([gen-api]).
+* **Since 2026-11:** `url_citation` may carry `uncited: true`, and CC has a second type, `web_search_citation` (§12.2).
 * **Fidelity:** OR "standardized" all native results to the `url_citation` schema ([ws-plugin]). Provider-specific grounding detail (Gemini `groundingMetadata`/search-entry HTML, Anthropic `web_search_result_location` citation blocks and `encrypted_content`, OpenAI `web_search_call.action` sources) is **not documented as surviving on CC/RSP — assume it is lost (UNVERIFIED)**. The MSG skin defines Anthropic citation and search-result block types in [oas], so it is the most likely to preserve Claude's native shape.
 
 ---
@@ -734,6 +735,46 @@ Each entry below is marked **missing**, **degraded**, **renamed**, or **transfor
 | 25 | Sticky routing can keep a conversation on one provider for 60 min ([cache]) | yes | Fine for transparency, as long as the provider is shown; pinning makes it moot |
 
 **Audit loop for the bot:** when the user enables "/debug", send `debug.echo_upstream_body:true` (CC/RSP stream) plus `X-OpenRouter-Metadata: enabled`. Show the exact upstream JSON, `openrouter_metadata.pipeline`, `attempts`, the final `provider`, `model`, `service_tier` and `usage.cost`.
+
+---
+
+## 12. Changes and live results, 2026-12-12
+
+Fetched again on 2026-12-12: [oas], the full docs dump and [changelog]. The live checks were the owner's.
+
+### 12.1 Service tier: always sent
+
+* Left out, `service_tier` is `auto`: the RSP schema's default, the CC schema's example ([oas]). Under it, "priority endpoints of open-weight models … also compete for default traffic", and a workspace default tier "fills in `service_tier` for requests … that set none themselves" ([tiers]). `default` "pins the standard tier" and keeps those priority endpoints out of the pool ([tiers]).
+* **Live** (Kimi K3.1 Pro): no tier and `service_tier:"default"` were both billed 1.00× ($2 / $10 per M); `priority` was billed 2.00×. With no tier and with `default`, the response's `service_tier` was `null`.
+* The bot now sends `service_tier:"default"` whenever the user gives no `tier=`, on all three dialects (`tier=default` and `tier=auto` send the same).
+  * MSG: the request field is a free string ([oas] `MessagesRequest`), and the guide says the parameter "is also accepted on the … Anthropic Messages API" with the same values ([tiers]). `AnthropicServiceTier` (`standard|priority|batch`) is only the type of the response's `usage.service_tier`: "the Messages API returns `service_tier: "standard"` where the Chat Completions and Responses APIs return `"default"`" ([tiers]).
+  * The footer treats a requested `default` like no request, so a `null` answer or MSG's `standard` shows no tier. A priority endpoint serving anyway would still show.
+* **UNVERIFIED**: MSG with `service_tier:"default"` (expected: accepted, reported as `standard`).
+
+### 12.2 Citations: `uncited` and `web_search_citation`
+
+* **`uncited`** (`const true`) was added to `url_citation` on 2026-11-13 ([changelog]), in RSP's `URLCitation` and CC's `ChatUrlCitationAnnotation` ([oas]): "A `url_citation` with `uncited: true` means the page was consulted rather than quoted in the answer." The bot lists such pages among the sources, marked "uncited". A page that is also cited elsewhere in the answer is listed once, as cited.
+* **`web_search_citation`**, a second CC annotation type since 2026-11-27 ([changelog]). `ChatAnnotation` is now `file` | `url_citation` | `web_search_citation` ([oas]). Shape: `{"type":"web_search_citation","web_search_citation":{"url","title" (string or null),"cited_text"?,"encrypted_index"?}}`. The bot shows it as a source with its title, URL and quoted text. The opaque `encrypted_index` stays only in the stored annotations. RSP has no such type: `OpenAIResponsesAnnotation` is file citation, URL citation or file path ([oas]).
+* RSP's `URLCitation` carries `content` (the excerpt OR adds) like CC; the bot now keeps it as the quoted text there too.
+* **Live:**
+  * Claude over OR CC with web search returned no annotations at all. The bot sends Claude through MSG.
+  * OpenAI over OR RSP with the sources `include` returned an empty sources list.
+  * Which upstreams send `uncited` or `web_search_citation` is unknown.
+
+### 12.3 Audio input on RSP
+
+* RSP's `InputAudio` takes `input_audio{data, format}` with `format` `mp3` or `wav`, or an `audio_url` with a `data:audio/wav` or `data:audio/mpeg` base64 URL ([oas]); CC takes any format (§4.1).
+* **Live** (`openai/gpt-6.3-astra`):
+  * Telegram's OGG voice notes were rejected in both RSP shapes: HTTP 400 `invalid_prompt`, "Invalid Responses API request".
+  * CC's `input_audio` with `format:"ogg"` works.
+* The bot keeps RSP for OpenAI models. It now sends MP3 and WAV there as `input_audio` when the model's catalog `input_modalities` include `audio`. It refuses other audio before sending, with an error that suggests MP3/WAV or the model's own platform. OpenAI's own Responses API had no audio input at all when openai.md §6.3 was written (2026-11), and the bot's direct OpenAI provider still refuses audio; whether GPT-6.3 Astra takes audio there is not checked.
+* **UNVERIFIED**: MP3 and WAV through RSP to GPT-6.3 Astra, and their billing.
+
+### 12.4 X search on xAI models
+
+* The `openrouter:web_search` tool takes `parameters.x_search` (handles, dates, image and video understanding): "An empty object enables X search with no filters". Without it, "native web search sends only xAI's `web_search` tool". X search is opt-in because xAI bills it per post and profile fetched since 2026-09-21. It is "only used with native provider search on SpaceXSI" (OR's docs now name the vendor so) and ignored elsewhere ([ws]). An invalid `x_search` object is a 400 ([ws-plugin]).
+* The bot sends `x_search:{}` with `+sx` on `x-ai/*` models whose pinned endpoints have native search. `+x` alone is an error ("runs only as part of web search: add `+s`"), and other authors' models reject `+x`.
+* **UNVERIFIED**: that OR passes it on as xAI's `x_search` tool (look for X search calls in the stream, `x_posts_fetched` in the usage and the cost).
 
 ---
 

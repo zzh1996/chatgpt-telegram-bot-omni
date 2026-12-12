@@ -31,7 +31,7 @@ spec   := <模型>[+<选项>...]        （空 spec = 名字为空的前缀）
 | 选项 | 作用 |
 |---|---|
 | `s` | 厂商自己的网页搜索（OpenAI、Claude、Gemini、Grok；DeepSeek、智谱、Kimi、千问的官方搜索只有直连能用，经 OpenRouter 不可用） |
-| `x` | X 搜索：搜索 X 上的帖子和用户（xAI 自己的 `x_search`，只有 Grok 直连；经 OpenRouter 不可用）。和 `s` 互相独立（`+sx` 两个都开）。按抓取的帖子和用户计费，所以不包含在 `s` 里 |
+| `x` | X 搜索：搜索 X 上的帖子和用户（xAI 自己的 `x_search`，只有 Grok）。直连时和 `s` 互相独立（`+sx` 两个都开）；经 OpenRouter 只能作为网页搜索的一部分，要写 `+sx`，单独 `+x` 报错。按抓取的帖子和用户计费，所以不包含在 `s` 里 |
 | `c` | 厂商自己的代码执行（直连：OpenAI、Claude、Gemini、Grok、千问；经 OpenRouter 只有 OpenAI 可用，且执行输出与生成的文件不返回）。每个回答的代码都在新的环境里运行：之前的回答写出或生成的文件不在里面，之前的回答有文件时回答下面提示 `+c starts a new code environment: files from earlier answers are not in it` |
 | `u` | 让模型读取消息里的网址（Claude 的 web_fetch；Gemini 的 URL context、千问的 web_extractor 只有直连能用） |
 | `m` | Google Maps（只有直连的 `google:` 模型；对话里最新的位置作为用户所在位置，见"图片、文件、相册、位置、富消息"；位置同时以坐标文字发给模型） |
@@ -64,7 +64,7 @@ spec   := <模型>[+<选项>...]        （空 spec = 名字为空的前缀）
 - 生成的图片和视频：更高质量要多花钱时用平台默认的质量、尺寸和分辨率，回答下面写出默认值、最高值和拉到最高的选项（如 `image size is 1K by default, not the largest (4K); add +size=4K`）；价格一样时用最高的（智谱的图片和视频、Wan 2.7 图、千问图像 3.0 / 2.x、Gemini 3 Pro Image 的 2K）；
 - 出图模型同时输出图片和文字；配置里的预设可以改默认（如 `options = "size=4K"`）。
 
-经 OpenRouter 时还有始终生效的**保真措施**：固定厂商自己的 endpoint（`p=` 只能换成白名单里的其它官方提供方，不能交给 OpenRouter 自由路由）、禁止 fallback、`require_parameters`、关闭 context-compression；PDF 强制原生解析。每个请求实际发送了什么，用 `/info` 查看。
+经 OpenRouter 时还有始终生效的**保真措施**：固定厂商自己的 endpoint（`p=` 只能换成白名单里的其它官方提供方，不能交给 OpenRouter 自由路由）、禁止 fallback、`require_parameters`、关闭 context-compression、没写 `tier=` 时发 `service_tier: "default"`（不发时 OpenRouter 按 `auto` 路由，开源模型的 priority endpoint 会以更高的价格参与；页脚不因此显示等级）；PDF 强制原生解析。每个请求实际发送了什么，用 `/info` 查看。
 
 各模型走 OpenRouter 的哪种接口：OpenAI、xAI 用 Responses API，Anthropic 用 Messages API（与官方原生接口一致），其余用 Chat Completions（这些厂商官方提供的 OpenAI 兼容格式）。
 
@@ -161,7 +161,7 @@ Arr!
 - **富消息**（用户发的或经 inline bot 发的 rich message）按 Markdown 交给模型：标题、列表、表格、代码块、引用、公式等结构都保留；其中的图片、文件作为附件（在正文前面），地图块作为位置。前缀写在第一段开头。
 - **Telegram 的各种消息都能用**：照片和相册、不压缩发送的文件（图片当图片，其它当文件）、语音消息（OGG 音频）、视频和圆形视频消息、GIF（MP4）、贴纸（静态贴纸是 WebP 图片，视频贴纸是 WebM 视频；动画贴纸是 Lottie 动画，没有模型能读，直接报错）、投票（问题、选项和已知的票数）、联系人、骰子（表情和点数）、待办清单——后几种作为文字交给模型。模型的 API 不接受某种输入时会直接报错，不会偷偷转换。转发来的消息和自己发的一样（里面写的前缀和命令照样触发，算在转发的人头上）；阅后即焚的图片和视频也和普通的一样处理。以频道身份发言、匿名管理员的消息和关联频道的自动转发不是人发的，一律忽略。
 - 下载按 Telegram 文件 ID 去重缓存，同一张图只下载一次。
-- PDF、音频、视频等文件：只在模型的 API 原生支持这种输入时才发送（直连时按官方 API，各平台见上文；经 OpenRouter 时看所用的接口和模型在 OpenRouter 上的输入模态），否则报错（绝不本地转换冒充）。
+- PDF、音频、视频等文件：只在模型的 API 原生支持这种输入时才发送（直连时按官方 API，各平台见上文；经 OpenRouter 时看所用的接口和模型在 OpenRouter 上的输入模态；OpenRouter 的 Responses API（OpenAI、xAI 的模型）只收 MP3、WAV 音频，Telegram 的 OGG 语音等其它格式报错），否则报错（绝不本地转换冒充）。
 - 纯文本类文件（.txt/.py/.md…）：API 能按文件收的就按文件发（各平台见上文）；不能的（经 OpenRouter 时都是这样）作为**独立的 text 段**原样内联。
 - 单个文件不能超过 `general.max_file_mb`（默认 50 MB），超过则报错。一条消息带来的文件（连同它的相册、被回复的消息和相册）最多 40 个、合计最多 4 × `max_file_mb`（默认 200 MB）；同时问几个模型时，文件总大小 × 模型数最多 10 × `max_file_mb`（默认 500 MB：每个模型的请求各存一份，防止一条消息耗尽内存），超过则报错、请少问几个模型。
 - `@https://www.youtube.com/watch?v=…` / `@https://youtu.be/…`：把 YouTube 视频作为 URL 附件交给模型（仅 Gemini 经 AI Studio 支持），正文不变。
@@ -226,7 +226,7 @@ effort max · web search · in 1,234 (cached 1,000) · out 567 (reasoning 400) �
 - 公式显示成 Telegram 的公式：`$…$`、`$$…$$`，以及 LaTeX 自己的 `\(…\)`、`\[…\]`（OpenAI、DeepSeek、千问、Grok、豆包的模型常这样写；按 CommonMark 它们只是转义的括号，公式里的 `_`、`*` 还会被当成强调）。代码里的不算；`\[…\]` 里不像公式的（如 `\[1\]`）仍是方括号；单个 `$` 按 Pandoc 的规则配对：开头的 `$` 后面紧跟非空白，结尾的是下一个 `$`、前面紧跟非空白、后面不紧跟数字，中间没有空行，配不上的 `$` 是普通字符，所以 `**$1.50** / 输入、**$6.00** / 输出` 这样的价格不会被当成公式；原文模式（`/raw`）照原样显示。
 - **公式改写成每个 app 都画得出的 LaTeX**：Telegram 各 app 用不同的公式引擎（2026-11-14 读源码、逐个 app 实测）：Android 是 JLaTeXMath，因为它的一个回归，所有环境（`aligned`、`cases`、矩阵…）和 `\dfrac`、`\tfrac`、`\operatorname`、`\textbf`、`\pmod` 等都画不出，整个块公式直接消失；iOS 和 macOS 是 SwiftMath，不支持 `\boxed`、`array`、`align`、`\dots`、`\lvert`、`\tag` 等，画不出时显示源码，`\text{}` 外的 `'` 和非 ASCII 字符（中文、`×`、`≤`…）被悄悄丢掉，macOS 上环境外的 `\\` 不换行；Desktop 是 MicroTeX，几乎都支持。所以 bot 改写模型常用的写法，意思不变：`\dfrac`、`\tfrac` → `\frac`，`\dbinom` → `\binom`，`\operatorname{f}` → `\mathrm{f}`，`\pmod{p}`（也包括 TeX 允许的不带括号的 `\pmod p`）→ `\quad(\mathrm{mod}\,p)`，`\bmod`、`\mod` → 两边带空格的 `\mathrm{mod}`，`\lcm` → `\mathrm{lcm}`，`\abs`、`\norm` → `\left| … \right|`、`\left\| … \right\|`，`\substack` → `\atop`，`\coloneqq` → `:=`，`\boxed`、`\fbox`、颜色只留内容，`\textbf`、`\textit`、`\mbox` 等 → `\text`，`f'` → `f^{\prime}`，`×`、`≤`、`π`、`ℝ` 这类字符 → 对应的命令，`x²`、`a₁` → `x^{2}`、`a_{1}`，其它非 ASCII 文字（中文等）放进 `\text{}`，`\therefore`、`\because`、`\rightleftharpoons` 这类 iOS/macOS 没有的符号 → `\text{}` 里的字符，`\dots` → `\ldots`，`\lvert` → `|`，`\:` → `\;`，`\newline` 是换行，去掉 `\tag`、`\label`、`\nonumber`、`\hline`、`\phantom`。多行的块公式（对齐环境、`\\`、`\left\{ … \right.` 里的方程组、`cases` 的每一种情况）拆成每行一个公式，去掉对齐用的 `&`（`cases` 的条件写在 `,\quad` 后面）；整个块公式只是一个 `array` 时（模型这样写表格），变成 Telegram 的表格，每格一个公式；其它的 `array` 改成 `matrix`。Android 的公式库把 `\Omega`、`\varOmega`、`\otimes`、`\rightleftharpoons`、`\nleqslant` 画在字体编码 173 上，那是软连字符，Android 从来不画，所以这几个符号怎么写都是隐形的（公式里的 `Ω`、`⊗`、`⇌`、`≰` 也会转成它们）：Ω 改成 `\text{}` 里的欧姆符号 `Ω`（U+2126，Android 用系统字体画），⇌ 改成 `⇋`，⊗ 改成小号的 `\bigotimes`（上下标里是 `\bigotimes`），`\nleqslant` 改成 `\nleq`，是作者在各个 app 上比较后选的写法。`\text{}` 里的希腊字母会让 Android 上整个公式不显示（它在文本模式里要用的字体 Telegram 没带），所以移到 `\text{}` 外面写成命令。仍然画不出的：矩阵在 Android 上不显示，`\underbrace`、`\overset`、`\xrightarrow` 在 iOS/macOS 上显示源码。原文模式和 `/raw` 是模型写的原样。
 - **工具调用**的标题写它做了什么，以及不寻常的结局：退出码（`exit 1`）、超时、错误码（`error: max_uses_exceeded`）、网址抓取失败的原因（`paywall`）。展开后是可读的内容，不是裸 JSON：搜索词，找到的来源（标题链接、网站、日期、摘录），打开或在里面查找的网页，抓取的网页和时间，代码和它的输出（stdout、stderr、退出码），生成的文件，出图用的尺寸、质量等。认不出的格式原样显示 JSON；认得的格式里没展示的字段也以 JSON 列在后面，所以不丢信息。只有加密内容之类人读不了的数据不显示，在 `/dump` 里。
-- **📚 Sources** 列出回答引用的链接；提供方给了被引用的原文时，链接下面是这段原文（截短）。引用的是文档（如用户发的 PDF）时写文档名和页码。Gemini 的 Search Suggestions（Google 要求和搜索支撑的回答一起展示）是来源下面的一行小字链接，不折叠。
+- **📚 Sources** 列出回答引用的链接；提供方给了被引用的原文时，链接下面是这段原文（截短）。引用的是文档（如用户发的 PDF）时写文档名和页码。模型看过、但回答里没有引用的网页（OpenRouter 的 `uncited: true`）也列出，后面标 `· uncited`；同一个网页在回答别处被引用时只列一次，不标。Gemini 的 Search Suggestions（Google 要求和搜索支撑的回答一起展示）是来源下面的一行小字链接，不折叠。
 - 模型正在思考时，推理折叠的标题写它此刻在想什么：思考摘要里最新的一个小标题（如 `💭 Reasoning · Checking the dates`），没有小标题时是最新一段的开头；推理块外面还有一层折叠时，外层标题后面也带上这句。这一段思考一结束（后面出现了工具调用或回答，或回答生成完），标题就回到 `💭 Reasoning`。
 - reasoning token 数在页脚（`out … (reasoning …)`），是整轮的总数：各家 API 都不给分段的数。API 没返回推理内容（只有加密的推理）时也照常显示这个数，不加额外标注。
 - 费用前有 `≈` 的是 bot 按价目表估算的（API 没给费用），没有的是 API 报告的（OpenRouter、xAI）；价目表外的额外收费只在费用后简短标注（`+ code execution`），不解释计费细节；可能被免费额度覆盖、因此不计入费用和限额的收费，标注没有免费额度时的价钱（`+ 24 searches ≈$0.336`，Gemini 的搜索；只知道下限时写 `+ at least 3 searches`）。一次回答（或一次失败的尝试）的费用超过 `[render] bold_cost_usd`（默认 0.2 美元，0 = 不加粗）时，金额加粗显示。

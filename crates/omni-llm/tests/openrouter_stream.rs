@@ -144,6 +144,7 @@ async fn normal_stream_with_keepalive_and_usage() {
     let body = captured.lock().unwrap().clone().unwrap();
     assert_eq!(body["provider"]["only"], json!(["google-ai-studio"]));
     assert_eq!(body["provider"]["allow_fallbacks"], json!(false));
+    assert_eq!(body["service_tier"], "default", "not OpenRouter's `auto`");
     assert_eq!(body["plugins"][0]["id"], "context-compression");
     assert_eq!(body["debug"]["echo_upstream_body"], json!(true));
     assert_eq!(body["session_id"], "tg-1");

@@ -4,7 +4,8 @@
 //! - History: the output items of earlier turns of the same model are
 //!   replayed verbatim (encrypted reasoning, `phase` on messages, hosted tool
 //!   calls), as OpenAI requires for stateless use; other turns become plain
-//!   messages.
+//!   messages. Audio goes to models whose catalog entry takes it, as MP3 or
+//!   WAV only (the API's two `input_audio` formats).
 //! - Stream: `response.*` events → reasoning summaries, answer text,
 //!   citations, hosted tool calls (code interpreter, web search).
 
@@ -21,8 +22,22 @@ use crate::{BlobLoader, MediaClass, classify_mime};
 pub const DIALECT: &str = "openrouter.responses";
 
 fn data_url(mime: &str, bytes: &[u8]) -> String {
+    format!("data:{mime};base64,{}", b64(bytes))
+}
+
+fn b64(bytes: &[u8]) -> String {
     use base64::Engine as _;
-    format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes))
+    base64::engine::general_purpose::STANDARD.encode(bytes)
+}
+
+/// The `input_audio.format` of OpenRouter's Responses API for an audio type:
+/// `mp3` or `wav`, the only two it takes; `None` for any other.
+fn mp3_or_wav(mime: &str) -> Option<&'static str> {
+    match mime.to_ascii_lowercase().as_str() {
+        "audio/mpeg" | "audio/mp3" | "audio/mpeg3" | "audio/x-mpeg-3" => Some("mp3"),
+        "audio/wav" | "audio/x-wav" | "audio/wave" | "audio/vnd.wave" => Some("wav"),
+        _ => None,
+    }
 }
 
 async fn load(blobs: &dyn BlobLoader, r: &omni_core::BlobRef) -> Result<Vec<u8>, LlmError> {
@@ -96,7 +111,27 @@ pub async fn convert_history(
                                         .map_err(|_| LlmError::request(format!("{name} is not valid UTF-8 text")))?;
                                     content.push(json!({"type": "input_text", "text": text}));
                                 }
-                                MediaClass::Audio | MediaClass::Video | MediaClass::Other => {
+                                MediaClass::Audio => {
+                                    if let Some(i) = info
+                                        && !i.accepts("audio")
+                                    {
+                                        return Err(LlmError::request(format!(
+                                            "{model} does not accept audio input ({name})"
+                                        )));
+                                    }
+                                    // OpenRouter's Responses API takes MP3 and WAV only (`input_audio.format`);
+                                    // other audio, Telegram's OGG voice notes included, it refuses (400
+                                    // `invalid_prompt`, 2026-12-12) although its Chat Completions takes it.
+                                    let Some(format) = mp3_or_wav(&blob.mime) else {
+                                        return Err(LlmError::request(format!(
+                                            "{model} takes only MP3 and WAV audio through OpenRouter, not {} ({name}): \
+                                             send MP3 or WAV, or use the model on its platform's own API",
+                                            blob.mime
+                                        )));
+                                    };
+                                    content.push(json!({"type": "input_audio", "input_audio": {"data": b64(&bytes), "format": format}}));
+                                }
+                                MediaClass::Video | MediaClass::Other => {
                                     return Err(LlmError::request(format!(
                                         "{model} does not take {} input ({name})",
                                         blob.mime
@@ -154,10 +189,12 @@ pub fn body(model: &str, input: Vec<Value>, plan: &Plan) -> Value {
         .tools
         .iter()
         .filter_map(|t| match t {
-            Tool::Search => Some(search_tool()),
+            Tool::Search => Some(search_tool(plan)),
             Tool::Code => Some(json!({"type": "code_interpreter", "container": {"type": "auto"}})),
             Tool::Fetch => Some(fetch_tool()),
-            Tool::Maps | Tool::Image | Tool::XSearch => None, // rejected by validation
+            // Part of the web search tool (xAI's models, with `+s` only).
+            Tool::XSearch => None,
+            Tool::Maps | Tool::Image => None, // rejected by validation
         })
         .collect();
     if !tools.is_empty() {
@@ -206,20 +243,11 @@ fn tool_from_item(item: &Value) -> Option<ToolCall> {
     }
 }
 
+/// The Responses API's annotations have no `web_search_citation` (OpenRouter's
+/// `OpenAIResponsesAnnotation`: file and URL citations, file paths), only
+/// `url_citation`, with the passage and the `uncited` mark OpenRouter adds.
 fn citation(a: &Value) -> Option<Citation> {
-    if a.get("type").and_then(Value::as_str) != Some("url_citation") {
-        return None;
-    }
-    Some(Citation {
-        url: a.get("url").and_then(Value::as_str).map(str::to_string),
-        title: a.get("title").and_then(Value::as_str).map(str::to_string),
-        cited_text: None,
-        range: match (a.get("start_index").and_then(Value::as_u64), a.get("end_index").and_then(Value::as_u64)) {
-            (Some(s), Some(e)) => Some((s as usize, e as usize)),
-            _ => None,
-        },
-        extra: None,
-    })
+    (a.get("type").and_then(Value::as_str) == Some("url_citation")).then(|| super::chat::url_citation(a))
 }
 
 pub fn error_from_event(v: &Value) -> LlmError {
@@ -481,6 +509,58 @@ mod tests {
         assert_eq!(acc.finish_reason.as_deref(), Some("stop"));
         let native = p.native_payload();
         assert_eq!(native["output"][1]["phase"], "final_answer");
+    }
+
+    /// A `url_citation` of OpenRouter's Responses API keeps its passage (`content`) and
+    /// `uncited: true` (consulted, not quoted).
+    #[test]
+    fn citations_keep_the_passage_and_the_uncited_mark() {
+        let mut p = EventParser::default();
+        let evs = p
+            .event(&json!({"type": "response.output_text.annotation.added", "output_index": 0, "annotation": {"type": "url_citation",
+                "url": "https://a.example", "title": "A", "start_index": 0, "end_index": 0, "content": "a passage", "uncited": true}}))
+            .unwrap();
+        let [StreamEvent::Citations(c)] = &evs[..] else { panic!("{evs:?}") };
+        assert_eq!(c[0].url.as_deref(), Some("https://a.example"));
+        assert_eq!(
+            (c[0].cited_text.as_deref(), c[0].extra.clone()),
+            (Some("a passage"), Some(json!({"uncited": true})))
+        );
+    }
+
+    /// Audio on OpenRouter's Responses API (GPT-6.3 Astra): MP3 and WAV as `input_audio`;
+    /// any other audio is refused before sending (OGG voice notes got a 400 in both
+    /// shapes the API documents, 2026-12-12).
+    #[tokio::test]
+    async fn audio_goes_as_mp3_or_wav_only() {
+        use crate::openai::wire::tests::{MemBlobs, file, user};
+        let info = |modalities: Value| -> ModelInfo {
+            serde_json::from_value(json!({"id": "m", "architecture": {"input_modalities": modalities}})).unwrap()
+        };
+        let astra = info(json!(["text", "image", "file", "audio"]));
+        let (mp3, b1) = file("song.mp3", "audio/mpeg", b"ID3");
+        let (wav, b2) = file("note.wav", "audio/x-wav", b"RIFF");
+        let (ogg, b3) = file("voice.ogg", "audio/ogg", b"OggS");
+        let blobs = MemBlobs(vec![b1, b2, b3]);
+        let model = "openai/gpt-6.3-astra";
+        let (items, _) =
+            convert_history(&[user(vec![Part::text("?"), mp3.clone(), wav])], model, Some(&astra), "high", &blobs)
+                .await
+                .unwrap();
+        let content = &items[0]["content"];
+        assert_eq!(content[1], json!({"type": "input_audio", "input_audio": {"data": "SUQz", "format": "mp3"}}));
+        assert_eq!(content[2]["input_audio"]["format"], "wav");
+        let e = convert_history(&[user(vec![ogg])], model, Some(&astra), "high", &blobs).await.unwrap_err();
+        assert_eq!(
+            e.message,
+            "openai/gpt-6.3-astra takes only MP3 and WAV audio through OpenRouter, not audio/ogg (voice.ogg): send MP3 \
+             or WAV, or use the model on its platform's own API"
+        );
+        // A model whose catalog entry takes no audio.
+        let sol = info(json!(["text", "image", "file"]));
+        let e =
+            convert_history(&[user(vec![mp3])], "openai/gpt-6.1-sol", Some(&sol), "high", &blobs).await.unwrap_err();
+        assert_eq!(e.message, "openai/gpt-6.1-sol does not accept audio input (song.mp3)");
     }
 
     #[test]
