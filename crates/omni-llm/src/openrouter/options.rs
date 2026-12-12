@@ -127,6 +127,13 @@ impl OrCaps<'_> {
         let eps = self.pinned_endpoints();
         !eps.is_empty() && eps.iter().all(|e| e.has_native_tool(native_tool))
     }
+
+    /// Whether a request parameter can go to the pinned endpoints: one of them lists
+    /// it, or nothing is known about them.
+    fn pinned_take(&self, param: &str) -> bool {
+        let eps = self.pinned_endpoints();
+        eps.is_empty() || eps.iter().any(|e| e.supported_parameters.iter().any(|p| p == param))
+    }
 }
 
 impl RouteCaps for OrCaps<'_> {
@@ -462,8 +469,18 @@ pub fn plan(
         let tiered: Vec<String> = providers.iter().filter(|p| !p.contains('/')).map(|p| format!("{p}/{t}")).collect();
         providers.extend(tiered);
     }
-    if let Some(n) = auto_max_tokens {
-        applied.push(Applied { source: "budget".into(), patch: json!({"max output tokens": n}) });
+    // The bot's output budget, unless no pinned endpoint takes `max_tokens`: with
+    // `require_parameters` OpenRouter would find no endpoint to route to (Nano Banana 3 on
+    // google-ai-studio, 2026-12-12), and without it the value would be dropped anyway; the
+    // endpoint's own limit applies. The Messages API needs one whatever the endpoint lists.
+    let max_tokens = auto_max_tokens.filter(|_| caps.dialect == Dialect::Messages || caps.pinned_take("max_tokens"));
+    match (auto_max_tokens, max_tokens) {
+        (_, Some(n)) => applied.push(Applied { source: "budget".into(), patch: json!({"max output tokens": n}) }),
+        (Some(_), None) => applied.push(Applied {
+            source: "budget".into(),
+            patch: json!({"max output tokens": "not sent: the endpoint does not take max_tokens"}),
+        }),
+        (None, None) => {}
     }
     Ok(Plan {
         reasoning,
@@ -476,7 +493,7 @@ pub fn plan(
         image_detail: request::official::max_image_detail(model),
         context,
         notes,
-        max_tokens: auto_max_tokens,
+        max_tokens,
         tier,
         providers,
         described,
@@ -729,6 +746,50 @@ mod tests {
             go(&caps("openai/gpt-6.1-sol", "xai"), "sx").unwrap_err(),
             "`openai/gpt-6.1-sol` has no X search (`+x`)"
         );
+    }
+
+    /// The bot's `max_tokens` goes only where a pinned endpoint takes it: Nano Banana 3's
+    /// google-ai-studio endpoint lists none (2026-12-12), and with `require_parameters`
+    /// OpenRouter would find no endpoint to route to.
+    #[test]
+    fn max_tokens_only_where_the_endpoint_takes_it() {
+        let model = "google/gemini-nano-banana-3";
+        let i: ModelInfo = serde_json::from_value(json!({"id": model,
+            "architecture": {"input_modalities": ["text", "image"], "output_modalities": ["image", "text"]},
+            "supported_parameters": ["max_tokens", "temperature", "seed"]}))
+        .unwrap();
+        let with = |tag: &str, params: &[&str]| -> EndpointInfo {
+            serde_json::from_value(json!({"tag": tag, "supported_parameters": params})).unwrap()
+        };
+        let eps = vec![
+            with("google-ai-studio", &["temperature", "seed"]),
+            with("google-vertex/global", &["max_tokens", "temperature", "seed"]),
+        ];
+        let go = |model: &'static str, endpoints: &[EndpointInfo], pinned: &[&str]| {
+            let caps = OrCaps {
+                model,
+                info: Some(&i),
+                endpoints,
+                pinned: pinned.iter().map(|p| p.to_string()).collect(),
+                dialect: dialect_for(model),
+            };
+            plan(model, Some(&i), &caps, &Requested::default(), &Requested::default(), Some(32_768)).unwrap()
+        };
+        let p = go(model, &eps, &["google-ai-studio"]);
+        assert_eq!(p.max_tokens, None);
+        assert!(super::super::chat::body(model, vec![], &p).get("max_tokens").is_none());
+        assert!(
+            p.applied
+                .iter()
+                .any(|a| a.patch == json!({"max output tokens": "not sent: the endpoint does not take max_tokens"}))
+        );
+        // Vertex lists it; of two pinned providers one taking it is enough (OpenRouter routes there).
+        assert_eq!(go(model, &eps, &["google-vertex"]).max_tokens, Some(32_768));
+        assert_eq!(go(model, &eps, &["google-ai-studio", "google-vertex"]).max_tokens, Some(32_768));
+        // Nothing known about the endpoints: sent, as before.
+        assert_eq!(go(model, &[], &["google-ai-studio"]).max_tokens, Some(32_768));
+        // The Messages API needs one whatever the endpoint lists.
+        assert_eq!(go("anthropic/claude-opus-5.5", &[with("anthropic", &[])], &["anthropic"]).max_tokens, Some(32_768));
     }
 
     /// The default tier is sent when none is asked for (under OpenRouter's `auto` a priority

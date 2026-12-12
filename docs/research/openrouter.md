@@ -776,6 +776,12 @@ Fetched again on 2026-12-12: [oas], the full docs dump and [changelog]. The live
 * The bot sends `x_search:{}` with `+sx` on `x-ai/*` models whose pinned endpoints have native search. `+x` alone is an error ("runs only as part of web search: add `+s`"), and other authors' models reject `+x`.
 * **UNVERIFIED**: that OR passes it on as xAI's `x_search` tool (look for X search calls in the stream, `x_posts_fetched` in the usage and the cost).
 
+### 12.5 Nano Banana 3: `max_tokens` and `image_config`
+
+* Nano Banana 3's `google-ai-studio` endpoint does not list `max_tokens` in its `supported_parameters`; NB 2.1's endpoint and NB3's Vertex endpoint do (found by the Gemini work, 2026-12-12). With `require_parameters:true` and the pin, the bot's automatic `max_tokens` would leave OR no endpoint to route to. The bot now leaves its automatic value out when no pinned endpoint lists `max_tokens`, and the endpoint's own limit applies. MSG still always sends one (Anthropic requires it). The check uses the cached endpoint list, even an old one; a model never looked up is looked up first.
+* **Background** (`bg=`): CC's `image_config` is a free map, "Provider-specific image configuration options. Keys and values vary by model/provider" ([oas] `ImageConfig`). The image guide documents `background` (`auto`, `transparent`, `opaque`) only as a field of OR's own Images API, without saying which models honor it. Its per-family table gives Gemini image models only `resolution` and `aspect_ratio` ([imggen]). OR's own Nano Banana 3 cookbook gets transparent images from the prompt alone, with `image_config: {aspect_ratio, image_size}` ([landing]). So nothing documents a background option for Gemini through OR, and `bg=` stays an error on the OR route.
+  * **UNVERIFIED**: whether `image_config.background` reaches Google's `imageConfig.background` anyway (`debug.echo_upstream_body` would show it).
+
 ---
 
 ## Sources
@@ -855,6 +861,7 @@ Fetched again on 2026-12-12: [oas], the full docs dump and [changelog]. The live
 [go-or]: https://github.com/revrost/go-openrouter/blob/main/chat.go
 [ocaml]: https://ocaml.org/p/openrouter_api/0.1.0/openrouter_api/Openrouter_api/Generation/index.html
 [subagent-cb]: https://openrouter.ai/docs/cookbook/building-agents/subagent-server-tool
+[landing]: https://openrouter.ai/docs/cookbook/design-and-frontend/multi-model-landing-page
 
 Notes on sources:
 * [api-models], [api-ep] and [api-prov] are live, unauthenticated catalog calls made on 2026-11-11. Besides the [api-ep] URL above, `/endpoints` was also fetched for `deepseek/deepseek-v4-pro`, `-v4-flash`, `-v3.2`, `-v4.1-flash(-1017)`, `-v4-pro-0813`, `z-ai/glm-5.3`, `qwen/qwen3.7-max`, `anthropic/claude-opus-5.5`, `google/gemini-4-argon`, `openai/gpt-6.1-sol` and `x-ai/grok-4.7`. Endpoint lists change daily.

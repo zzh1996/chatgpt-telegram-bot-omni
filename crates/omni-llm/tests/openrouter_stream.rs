@@ -91,8 +91,10 @@ fn client(base: String, idle_ms: u64) -> OpenRouter {
         router_metadata: true,
     })
     .unwrap();
-    // Mark the (empty) catalog as fresh so no /models request hits the fake server.
+    // Mark the (empty) catalog as fresh, and the test model's endpoints as known (none), so
+    // no /models request hits the fake server.
     or.catalog.replace(Vec::new());
+    or.catalog.put_endpoints("google/gemini-test", Vec::new());
     or
 }
 
@@ -204,4 +206,40 @@ async fn idle_timeout() {
     let e = r.unwrap_err();
     assert_eq!(e.kind, ErrorKind::Timeout);
     assert!(e.is_retryable());
+}
+
+/// No automatic `max_tokens` where the pinned endpoint does not take it (Nano Banana 3 on
+/// google-ai-studio): neither sent nor reported as a budget to shrink on a context overflow.
+#[tokio::test]
+async fn no_automatic_max_tokens_where_the_endpoint_takes_none() {
+    use omni_llm::openrouter::catalog::{EndpointInfo, ModelInfo};
+    let model = "google/gemini-nano-banana-3";
+    let prepared = |params: Value| async move {
+        let or = client("http://127.0.0.1:9/api/v1".into(), 5_000);
+        let info: ModelInfo = serde_json::from_value(json!({"id": model, "context_length": 131_072,
+            "architecture": {"input_modalities": ["text", "image"], "output_modalities": ["image", "text"]},
+            "supported_parameters": ["max_tokens", "seed"], "top_provider": {"max_completion_tokens": 32_768}}))
+        .unwrap();
+        or.catalog.replace(vec![info]);
+        let ep: EndpointInfo = serde_json::from_value(json!({"tag": "google-ai-studio", "context_length": 131_072,
+            "max_completion_tokens": 32_768, "supported_parameters": params}))
+        .unwrap();
+        or.catalog.put_endpoints(model, vec![ep]);
+        let history = vec![Turn::user_text("a lamp")];
+        let input = CallInput {
+            model,
+            options: &[],
+            history: &history,
+            session_id: None,
+            user: None,
+            known_context: None,
+            max_tokens_override: None,
+        };
+        or.prepare_chat(&input, &[], &NoBlobs).await.unwrap()
+    };
+    let p = prepared(json!(["seed", "temperature"])).await;
+    assert_eq!((p.body.get("max_tokens"), p.auto_max_tokens), (None, None));
+    let p = prepared(json!(["max_tokens", "seed"])).await;
+    assert!(p.body["max_tokens"].as_u64().is_some_and(|n| n > 0));
+    assert_eq!(p.auto_max_tokens, p.body["max_tokens"].as_u64());
 }

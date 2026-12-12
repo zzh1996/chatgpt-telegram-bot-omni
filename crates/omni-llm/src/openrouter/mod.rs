@@ -171,7 +171,9 @@ impl OpenRouter {
             }
             None => Vec::new(),
         };
-        // Endpoint metadata decides tools and tiers: fetch it if a request needs it.
+        // Endpoint metadata decides tools and tiers (fetched if a request needs them), and
+        // whether the bot's `max_tokens` can go ([`options::plan`]): for that an older list
+        // will do, and a model never looked up is looked up first (sent as before if that fails).
         let needs_endpoints = !req.tools.is_empty() || req.tier.is_some();
         let endpoints: std::sync::Arc<Vec<EndpointInfo>> = match self.catalog.endpoints(model) {
             Some(e) => e,
@@ -179,7 +181,13 @@ impl OpenRouter {
                 .endpoints(model)
                 .await
                 .map_err(|e| LlmError::request(format!("cannot check what OpenRouter offers for {model}: {e:#}")))?,
-            None => std::sync::Arc::new(Vec::new()),
+            None => match self.catalog.endpoints_any_age(model) {
+                Some(e) => e,
+                None => self.endpoints(model).await.unwrap_or_else(|e| {
+                    debug!(model, error = %format!("{e:#}"), "endpoint lookup failed");
+                    std::sync::Arc::new(Vec::new())
+                }),
+            },
         };
         let caps = options::OrCaps { model, info: info.as_deref(), endpoints: &endpoints, pinned, dialect };
         let auto_max = match input.max_tokens_override {
@@ -288,7 +296,9 @@ impl OpenRouter {
                 )
                 .collect(),
             show_debug: false,
-            auto_max_tokens: auto_max,
+            // What was sent: none where the endpoint takes no `max_tokens`, so an overflowing
+            // prompt is not taken for a budget to shrink.
+            auto_max_tokens: plan.max_tokens,
             long_decode: dialect == options::Dialect::Chat && self.cfg.fidelity.is_long_decode(model),
             settings: plan.described.clone(),
         })

@@ -390,6 +390,12 @@ impl Catalog {
         g.endpoints.get(id).filter(|(t, _)| t.elapsed() < ENDPOINTS_TTL).map(|(_, e)| e.clone())
     }
 
+    /// The last endpoint list fetched for a model, however old: enough for what
+    /// rarely changes, such as the parameters an endpoint takes.
+    pub fn endpoints_any_age(&self, id: &str) -> Option<Arc<Vec<EndpointInfo>>> {
+        self.inner.read().endpoints.get(id).map(|(_, e)| e.clone())
+    }
+
     pub fn put_endpoints(&self, id: &str, eps: Vec<EndpointInfo>) -> Arc<Vec<EndpointInfo>> {
         let eps = Arc::new(eps);
         self.inner.write().endpoints.insert(id.to_string(), (Instant::now(), eps.clone()));
