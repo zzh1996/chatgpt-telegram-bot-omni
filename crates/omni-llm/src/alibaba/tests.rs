@@ -91,9 +91,19 @@ fn native(dialect: &str, model: &str, payload: Value, text: &str) -> Turn {
 
 #[test]
 fn model_table() {
-    for id in ["qwen4-max", "qwen3.8-max", "qwen3.8-max-0902", "qwen3.8-max-2026-09-02", "qwen3.7-max"] {
-        assert!(model_spec(id).is_some(), "{id}");
-    }
+    let ids: Vec<&str> = MODELS.iter().map(|m| m.id).collect();
+    assert_eq!(
+        ids,
+        [
+            "qwen4-max",
+            "qwen4-35b-a3b",
+            "qwen3.8-max",
+            "qwen3.8-flash",
+            "qwen3.7-max",
+            "qwen3.7-max-preview",
+            "qwen3.7-plus"
+        ]
+    );
     // Qwen4 Max (2026-11-16): low | high | xhigh, default high; 262,144 output tokens when thinking.
     let q4 = model_spec("qwen4-max").unwrap();
     assert!(q4.vision && q4.code_needs_thinking);
@@ -101,7 +111,15 @@ fn model_table() {
     assert_eq!((q4.max_output, q4.max_output_thinking, q4.max_cot), (131_072, Some(262_144), Some(262_144)));
     let p = q4.tiers[0].price;
     assert_eq!((q4.tiers.len(), p.input, p.cached_input, p.output), (1, 10.0, 0.5, 30.0));
-    let m = model_spec("qwen3.8-max-0902").unwrap();
+    // Qwen4-35B-A3B (2026-12-04, open weights): Qwen4 Max's levels and limits, one price tier.
+    let small = model_spec("qwen4-35b-a3b").unwrap();
+    assert!(small.vision && small.code_needs_thinking && small.thinking == Thinking::Hybrid);
+    assert_eq!((small.efforts, small.default_effort), (&["xhigh", "high", "low"][..], Some("high")));
+    assert_eq!((small.context, small.max_output, small.max_output_thinking), (1_000_000, 131_072, Some(262_144)));
+    assert_eq!(small.max_cot, Some(262_144));
+    let p = small.tiers[0].price;
+    assert_eq!((small.tiers.len(), p.input, p.cached_input, p.output), (1, 0.4, 0.02, 2.4));
+    let m = model_spec("qwen3.8-max").unwrap();
     assert!(m.vision && !m.efforts.is_empty());
     assert_eq!((m.efforts, m.default_effort), (&["xhigh", "medium", "low"][..], Some("xhigh")));
     assert_eq!((m.context, m.max_output, m.max_cot), (1_000_000, 131_072, Some(262_144)));
@@ -111,9 +129,32 @@ fn model_table() {
     assert!(!q37.vision && q37.efforts.is_empty());
     assert_eq!(q37.tiers[0].price.cached_input, 2.4);
     assert_eq!(model_spec("qwen3.7-max-preview").unwrap().thinking, Thinking::Always);
-    assert!(model_spec("qwen3.7-max-2026-06-08").unwrap().vision);
     assert_eq!(model_spec("qwen3.7-plus").unwrap().tiers.len(), 2);
     assert!(model_spec("qwen3.8").is_none());
+    // Dated snapshots are not offered (only the undated ids).
+    for id in [
+        "qwen3.8-max-0902",
+        "qwen3.8-max-2026-09-02",
+        "qwen3.7-max-2026-05-20",
+        "qwen3.7-max-2026-06-08",
+        "qwen3.7-max-2026-05-17",
+        "qwen3.7-plus-2026-05-26",
+        "qwen4-max-preview",
+    ] {
+        assert!(model_spec(id).is_none(), "{id}");
+    }
+}
+
+#[tokio::test]
+async fn retired_and_dated_ids_are_not_supported() {
+    for id in ["qwen3.8-max-0902", "qwen3.7-max-2026-06-08", "qwen4-max-preview"] {
+        assert_eq!(
+            prepare_err(id, &[]).await,
+            format!(
+                "`{id}` is not in the bot's Alibaba Model Studio model table (its price is unknown), so it is not supported"
+            )
+        );
+    }
 }
 
 #[tokio::test]
@@ -133,6 +174,33 @@ async fn qwen4_max_defaults() {
     let e = prepare("qwen4-max", &[kv("e", "medium")]).await.unwrap_err();
     assert!(format!("{e:?}").contains("xhigh") && format!("{e:?}").contains("high"), "{e:?}");
     assert_eq!(prepare("qwen4-max", &[kv("e", "low")]).await.unwrap().body["reasoning_effort"], "low");
+}
+
+/// Qwen4-35B-A3B: Qwen4 Max's levels and default; the tools on the Responses API.
+#[tokio::test]
+async fn qwen4_35b_defaults() {
+    let p = prepare("qwen4-35b-a3b", &[]).await.unwrap();
+    assert_eq!(p.dialect, DIALECT);
+    assert_eq!(p.body["enable_thinking"], true);
+    assert_eq!(p.body["reasoning_effort"], "high");
+    assert_eq!(p.notes.len(), 1, "{:?}", p.notes);
+    assert!(p.notes[0].contains("xhigh") && p.notes[0].contains("+h"), "{:?}", p.notes);
+    assert_eq!(p.body["preserve_thinking"], true);
+    assert!(p.body.get("max_completion_tokens").is_none());
+    assert_eq!(prepare("qwen4-35b-a3b", &[flag("h")]).await.unwrap().body["reasoning_effort"], "xhigh");
+    assert_eq!(prepare("qwen4-35b-a3b", &[flag("l")]).await.unwrap().body["enable_thinking"], false);
+    assert!(prepare("qwen4-35b-a3b", &[kv("e", "medium")]).await.is_err());
+    let p = prepare("qwen4-35b-a3b", &[flag("sc")]).await.unwrap();
+    assert_eq!(p.dialect, RESPONSES_DIALECT);
+    assert_eq!(p.body["tools"], json!([{"type": "code_interpreter"}, {"type": "web_search"}]));
+    assert_eq!(p.body["reasoning"], json!({"effort": "high"}));
+    let p = prepare("qwen4-35b-a3b", &[flag("su")]).await.unwrap();
+    assert_eq!(p.body["tools"], json!([{"type": "web_search"}, {"type": "web_extractor"}]));
+    // The code interpreter needs thinking (a live 400 on the other Qwen4/3.8/3.7 models).
+    let e = prepare_err("qwen4-35b-a3b", &[flag("c"), kv("e", "none")]).await;
+    assert!(e.contains("needs thinking mode"), "{e}");
+    // The OpenRouter twin takes the same default level.
+    assert_eq!(crate::openrouter::options::direct_default("qwen/qwen4-35b-a3b").as_deref(), Some("high"));
 }
 
 #[tokio::test]
@@ -197,7 +265,7 @@ async fn thinking_options() {
     assert!(e.contains("no reasoning effort levels"), "{e}");
     let p = prepare("qwen3.7-max", &[kv("budget", "8192")]).await.unwrap();
     assert_eq!((p.body["thinking_budget"].as_u64(), p.body["enable_thinking"].as_bool()), (Some(8192), Some(true)));
-    // Thinking-only snapshots take no switch.
+    // The thinking-only preview takes no switch.
     let p = prepare("qwen3.7-max-preview", &[]).await.unwrap();
     assert!(p.body.get("enable_thinking").is_none());
     assert_eq!(p.settings, vec!["thinking (always on)"]);

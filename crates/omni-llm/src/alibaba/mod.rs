@@ -8,11 +8,11 @@
 //!
 //! - **Chat Completions** (`alibaba.chat`) for every request without a tool.
 //!   Thinking is hybrid (`enable_thinking`, on by default, sent explicitly);
-//!   `reasoning_effort` (sent explicitly, D78): Qwen4 Max low | high | xhigh,
-//!   default `high` (its model page, 2026-11-16); Qwen3.8 low | medium | xhigh,
-//!   sent as `xhigh` (Alibaba's samples send it and its release blog calls it
-//!   the default; omitted, the thinking budget is 131,072 instead of 262,144);
-//!   `budget=` maps to `thinking_budget`.
+//!   `reasoning_effort` (sent explicitly, D78): Qwen4 (Max, 35B-A3B)
+//!   low | high | xhigh, default `high` (the API reference, 2026-12-12);
+//!   Qwen3.8 low | medium | xhigh, sent as `xhigh` (Alibaba's samples send it
+//!   and its release blog calls it the default; omitted, the thinking budget is
+//!   131,072 instead of 262,144); `budget=` maps to `thinking_budget`.
 //! - **Web search and the code interpreter** (`+s`, `+c`, together too, and
 //!   `+su` with the web extractor): the Responses API (`alibaba.responses`, see
 //!   [`responses`]) with `store: false` and its `web_search`,
@@ -118,7 +118,10 @@ pub struct ModelSpec {
     pub efforts: &'static [&'static str],
     /// The level sent when none is asked for (D78: the vendor's recommended one).
     pub default_effort: Option<&'static str>,
-    /// The code interpreter needs thinking mode (Alibaba's list).
+    /// The code interpreter needs thinking mode: with `enable_thinking: false`
+    /// the Responses API answers 400 "Normal mode does not support Code
+    /// interpreter. Please set enable_thinking to true." (live on qwen4-max,
+    /// qwen3.8-max and qwen3.7-max, 2026-12-12).
     pub code_needs_thinking: bool,
     /// CNY per 1M tokens by input length, ascending.
     pub tiers: &'static [Tier],
@@ -134,15 +137,17 @@ const MAX_OUT: u64 = 131_072;
 const MAX_COT: u64 = 262_144;
 
 const QWEN4_MAX: &[Tier] = &[Tier { up_to: WINDOW, price: cny(10.0, 0.5, 30.0) }];
+const QWEN4_35B: &[Tier] = &[Tier { up_to: WINDOW, price: cny(0.4, 0.02, 2.4) }];
 const QWEN38_MAX: &[Tier] = &[Tier { up_to: WINDOW, price: cny(12.0, 1.5, 36.0) }];
 const QWEN38_FLASH: &[Tier] = &[Tier { up_to: WINDOW, price: cny(0.8, 0.1, 2.7) }];
 const QWEN37_MAX: &[Tier] = &[Tier { up_to: WINDOW, price: cny(12.0, 2.4, 36.0) }];
-/// No context cache on these snapshots.
+/// No context cache on the preview.
 const QWEN37_MAX_PREVIEW: &[Tier] = &[Tier { up_to: WINDOW, price: cny(12.0, 12.0, 36.0) }];
 const QWEN37_PLUS: &[Tier] =
     &[Tier { up_to: 256_000, price: cny(2.0, 0.4, 8.0) }, Tier { up_to: WINDOW, price: cny(6.0, 1.2, 24.0) }];
 
-/// Qwen4 Max: low | high | xhigh, default high; up to 262,144 output tokens when thinking.
+/// Qwen4 (Max, 35B-A3B): low | high | xhigh, default high; up to 262,144 output
+/// tokens when thinking.
 const fn qwen4(id: &'static str, tiers: &'static [Tier]) -> ModelSpec {
     ModelSpec {
         id,
@@ -192,28 +197,26 @@ const fn qwen37(id: &'static str, vision: bool, max_cot: Option<u64>, tiers: &'s
 }
 
 /// Qwen models in the China (Beijing) region: help.aliyun.com/zh/model-studio
-/// model pages (`qwen4-max` 2026-11-16; `qwen3-8-max`, `qwen3-8-flash`,
-/// `qwen3-7-max`, `qwen3-7-plus` 2026-11-12), `model-pricing`, `deep-thinking`,
-/// `web-search`, `qwen-code-interpreter`, `context-cache`. CNY list prices
-/// ("原价", without limited-time discounts). All: 1,000,000-token window, output
-/// 131,072 (Qwen4 Max: 262,144 when thinking), input limited separately
-/// (991,808; 983,616 when thinking).
+/// model pages (`qwen4-max` 2026-11-16; `qwen4-35b-a3b` 2026-12-12;
+/// `qwen3-8-max`, `qwen3-8-flash`, `qwen3-7-max`, `qwen3-7-plus` 2026-11-12),
+/// `model-pricing`, `deep-thinking`, `web-search`, `qwen-code-interpreter`,
+/// `context-cache`. CNY list prices ("原价", without limited-time discounts).
+/// All: 1,000,000-token window, output 131,072 (Qwen4: 262,144 when thinking),
+/// input limited separately (991,808; 983,616 when thinking). Only the undated
+/// ids: Alibaba's dated snapshots are not offered.
 pub const MODELS: &[ModelSpec] = &[
-    // Released 2026-11-16: no dated snapshot yet (`qwen4-max-preview` is Token Plan only).
+    // Released 2026-11-16 (`qwen4-max-preview` was retired on 2026-11-25; its
+    // requests now go to `qwen4-max`).
     qwen4("qwen4-max", QWEN4_MAX),
+    // Open weights, released 2026-12-04.
+    qwen4("qwen4-35b-a3b", QWEN4_35B),
     qwen38("qwen3.8-max", QWEN38_MAX),
-    qwen38("qwen3.8-max-0902", QWEN38_MAX),
-    // The snapshot's documented alias.
-    qwen38("qwen3.8-max-2026-09-02", QWEN38_MAX),
     qwen38("qwen3.8-flash", QWEN38_FLASH),
     // `qwen3.7-max` currently equals the 2026-05-20 snapshot: text only.
     qwen37("qwen3.7-max", false, Some(MAX_COT), QWEN37_MAX),
-    qwen37("qwen3.7-max-2026-05-20", false, Some(MAX_COT), QWEN37_MAX),
-    qwen37("qwen3.7-max-2026-06-08", true, None, QWEN37_MAX),
+    // The thinking-only preview (equal to the 2026-05-17 snapshot), still on the price list.
     ModelSpec { thinking: Thinking::Always, ..qwen37("qwen3.7-max-preview", false, None, QWEN37_MAX_PREVIEW) },
-    ModelSpec { thinking: Thinking::Always, ..qwen37("qwen3.7-max-2026-05-17", false, None, QWEN37_MAX_PREVIEW) },
     ModelSpec { code_needs_thinking: false, ..qwen37("qwen3.7-plus", true, Some(MAX_COT), QWEN37_PLUS) },
-    ModelSpec { code_needs_thinking: false, ..qwen37("qwen3.7-plus-2026-05-26", true, Some(MAX_COT), QWEN37_PLUS) },
 ];
 
 pub fn model_spec(model: &str) -> Option<&'static ModelSpec> {
@@ -280,7 +283,7 @@ impl RouteCaps for Caps<'_> {
         NAME
     }
     fn tool(&self, tool: Tool) -> bool {
-        // Search, code interpreter, web extractor: all Qwen3.8/3.7 models (Beijing);
+        // Search, code interpreter, web extractor: all Qwen4/3.8/3.7 models (Beijing);
         // no image generation tool in a chat.
         matches!(tool, Tool::Search | Tool::Fetch | Tool::Code)
     }
@@ -302,7 +305,7 @@ impl RouteCaps for Caps<'_> {
     fn tiers(&self) -> Vec<String> {
         Vec::new()
     }
-    /// Sent explicitly: Qwen4 Max `high` (its default), Qwen3.8 `xhigh` (Alibaba's samples).
+    /// Sent explicitly: Qwen4 `high` (its default), Qwen3.8 `xhigh` (Alibaba's samples).
     fn default_effort(&self) -> Option<String> {
         self.spec.default_effort.map(str::to_string)
     }
@@ -808,8 +811,8 @@ async fn user_content(
 ) -> Result<Vec<Content>, LlmError> {
     let text_only = || {
         LlmError::request(format!(
-            "`{model}` takes text only on Alibaba Model Studio (no image or video input; qwen4-max, qwen3.8-max, \
-             qwen3.7-plus and qwen3.7-max-2026-06-08 take both)"
+            "`{model}` takes text only on Alibaba Model Studio (no image or video input; qwen4-max, qwen4-35b-a3b, \
+             qwen3.8-max, qwen3.8-flash and qwen3.7-plus take both)"
         ))
     };
     let mut out = Vec::new();
