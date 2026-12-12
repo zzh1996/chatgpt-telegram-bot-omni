@@ -150,17 +150,24 @@ pub struct Converted {
     pub media: MediaSeen,
     /// What could not be sent (generated media of a kind the model does not take).
     pub warnings: Vec<String>,
+    /// Earlier answers whose built-in tool calls and results stayed out because
+    /// the model does not take them (see [`is_tool_invocation`]).
+    pub tool_calls_left_out: usize,
 }
 
-/// Model turns of `contents` hold the built-in tools' own calls or results
-/// (`toolCall` / `toolResponse` parts, returned with
-/// `toolConfig.includeServerSideToolInvocations`).
+/// A built-in tool's own call or result (`toolCall` / `toolResponse`, returned
+/// with `toolConfig.includeServerSideToolInvocations`; proto3 JSON also takes
+/// `tool_call` / `tool_response`).
+fn is_tool_invocation(part: &Value) -> bool {
+    ["toolCall", "toolResponse", "tool_call", "tool_response"].iter().any(|k| part.get(*k).is_some())
+}
+
+/// Model turns of `contents` hold the built-in tools' own calls or results.
 pub fn has_tool_invocations(contents: &[Value]) -> bool {
-    contents.iter().filter(|c| c.get("role").and_then(Value::as_str) == Some("model")).any(|c| {
-        c.get("parts")
-            .and_then(Value::as_array)
-            .is_some_and(|ps| ps.iter().any(|p| p.get("toolCall").is_some() || p.get("toolResponse").is_some()))
-    })
+    contents
+        .iter()
+        .filter(|c| c.get("role").and_then(Value::as_str) == Some("model"))
+        .any(|c| c.get("parts").and_then(Value::as_array).is_some_and(|ps| ps.iter().any(is_tool_invocation)))
 }
 
 /// The media class of a file as the API takes it (Office files by type or extension).
@@ -224,8 +231,22 @@ pub async fn convert(
                     .and_then(|n| n.payload.get("parts")?.as_array())
                     .filter(|p| !p.is_empty());
                 if let Some(parts) = parts {
-                    out.contents.push(json!({"role": "model", "parts": parts}));
-                    continue;
+                    // A model without tool traces refuses another model's tool calls and
+                    // results (Nano Banana 2.1 after Nano Banana 3 with `+s`: 400 "Getting
+                    // ToolCall or ToolResponse parts, but the model does not support tool
+                    // …", tested 2026-12-12): the rest of the answer goes back without them.
+                    let kept: Vec<Value> = if spec.tool_invocations {
+                        parts.clone()
+                    } else {
+                        parts.iter().filter(|p| !is_tool_invocation(p)).cloned().collect()
+                    };
+                    if kept.len() < parts.len() {
+                        out.tool_calls_left_out += 1;
+                    }
+                    if !kept.is_empty() {
+                        out.contents.push(json!({"role": "model", "parts": kept}));
+                        continue;
+                    }
                 }
                 // Another API's answer: its text, with what it generated where it was.
                 let mut parts: Vec<Value> = Vec::new();

@@ -388,6 +388,15 @@ pub async fn prepare(
             .chain(crate::provider::text_only_note(input.history, |t| {
                 t.native.as_ref().is_some_and(|n| n.dialect == DIALECT)
             }))
+            .chain(match conv.tool_calls_left_out {
+                0 => None,
+                1 => {
+                    Some("an earlier answer is sent without its tool calls: this model does not take them".to_string())
+                }
+                n => Some(format!(
+                    "{n} earlier answers are sent without their tool calls: this model does not take them"
+                )),
+            })
             .chain(req.tools.contains(&Tool::Code).then(|| crate::provider::code_files_note(input.history)).flatten())
             .collect(),
         show_debug: false,

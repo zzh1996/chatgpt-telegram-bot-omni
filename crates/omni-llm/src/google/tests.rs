@@ -1533,10 +1533,31 @@ async fn tool_parts_in_the_history_keep_the_flag_on() {
     // Nano Banana 3 takes the flag as well.
     let p = prep("gemini-nano-banana-3", &[], &history).await.unwrap();
     assert_eq!(p.body["toolConfig"], json!({"includeServerSideToolInvocations": true}));
-    // A model without tool traces (the other image models): no flag.
-    let p = prep("gemini-3-pro-image", &[], &history).await.unwrap();
-    assert!(p.body.get("toolConfig").is_none());
-    assert_eq!(p.body["contents"][1]["parts"], parts);
+    assert!(!p.notes.iter().any(|n| n.contains("tool calls")), "{:?}", p.notes);
+    // A model without tool traces (the other image models) refuses the parts
+    // (live, Nano Banana 2.1): no flag, and the answer goes back without them.
+    for m in ["gemini-nano-banana-2.1", "gemini-3-pro-image"] {
+        let p = prep(m, &[], &history).await.unwrap();
+        assert!(p.body.get("toolConfig").is_none());
+        assert_eq!(p.body["contents"][1]["parts"], json!([{"text": "Answer.", "thoughtSignature": "S3"}]));
+        assert!(
+            p.notes.contains(&"an earlier answer is sent without its tool calls: this model does not take them".into()),
+            "{:?}",
+            p.notes
+        );
+    }
+    // An answer of tool parts only goes back as its text (none here: left out).
+    let only_tools = json!([parts[0].clone(), parts[1].clone()]);
+    let history =
+        vec![Turn::user_text("q?"), native_turn("gemini-nano-banana-3", only_tools), Turn::user_text("thanks")];
+    let p = prep("gemini-nano-banana-2.1", &[], &history).await.unwrap();
+    assert!(p.body["contents"].as_array().unwrap().iter().all(|c| !has_tool_parts(c)), "{}", p.body["contents"]);
+}
+
+fn has_tool_parts(content: &Value) -> bool {
+    content["parts"]
+        .as_array()
+        .is_some_and(|ps| ps.iter().any(|p| p.get("toolCall").is_some() || p.get("toolResponse").is_some()))
 }
 
 #[test]
