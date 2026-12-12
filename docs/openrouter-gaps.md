@@ -236,7 +236,7 @@ OR 上 Seed 模型唯一的 provider `seed` 是 BytePlus ModelArk（国际站）
 | 内置工具 | 豆包搜索（Chat `web_search_options`、Responses `web_search`、Messages `web_search_20250305`）、联网内容插件（头条、抖音、墨迹）、`image_process`、`doubao_app`、`knowledge_search`、`apply_patch` | 每个 Seed endpoint 都是 `native_tools:{}`，`web_search` 被换成 Exa；BytePlus 本身也没有这些工具（它的 Responses 只支持 function 和 MCP） | DB§5, DB§9.1 G3 |
 | 音频输入 | 2.1-lite、2.0-lite/mini-260428 收音频，包括视频里的音轨 | OR 上 Seed 的输入模态只有 text、image、video | DB§6, DB§9.1 G4 |
 | 服务等级 | `service_tier` 的 `flex`（约 5 折）、`fast`（低延迟）、`auto`（TPM 包） | OR 的 tier 是独立 endpoint、各自计价，Seed 只有一个 endpoint，`service_tier:null` | DB§3, DB§9.1 G7 |
-| Seedream 图像的扩展参数 | `layer_decomposition`、透明背景、`watermark:false`、1.5K、`sequential_image_generation`、流式、`web_search` 工具、`optimize_prompt_options` | OR 的 Seedream endpoint 只接受 `resolution`（1K/2K）、`aspect_ratio`、`n=1`、`input_references`、`seed`，`allowed_passthrough_parameters: []`，不能流式 | DB§5, DB§9.1 G10 |
+| Seedream 图像的扩展参数 | `layer_decomposition`、透明背景、`watermark:false`、1.5K、2K 以上（5.5 的显式尺寸到 3840x2160、4.0 的 4K）、组图 `sequential_image_generation` 和流式（4.0）、`optimize_prompt_options` | OR 的 Seedream endpoint 只接受 `resolution`（1K/2K）、`aspect_ratio`、`n=1`、`input_references`、`seed`，`allowed_passthrough_parameters: []`，不能流式 | DB§5, DB§9.1 G10 |
 
 **疑似缺口（待实测）**（另见 §2 的推理回传、prefill、上游接口三条）
 

@@ -3,15 +3,23 @@
 //! this API). Spec: Ark's docs as fetched 2026-11-13 (`docs.volcengine.com/docs/
 //! zh/ark/…`: `image-generation-api`, `image-generation-streaming-responses`,
 //! `image-generation-tutorial`, `seedream-5-5`, `model-list` §图片生成能力,
-//! `model-pricing` §图片生成模型, `model-deprecation-notice` §第十批).
+//! `model-pricing` §图片生成模型, `model-deprecation-notice` §第十批); Seedream
+//! 4.0 260415 and 5.5's sizes above 2K from the same pages as of 2026-12-12.
 //!
 //! **The models** ([`MODELS`]): Seedream 5.5 (`doubao-seedream-5-5-261028`,
 //! first of Ark's "推荐模型"), 5.0 pro and 5.0 flash: one image per request,
-//! no streaming, 1K / 1.5K / 2K, up to 10 reference images, `background`
-//! (transparent / opaque; 5.5 also auto), `safety_identifier`. The models
-//! that made image groups, streamed and searched (5.0 lite, 4.5, 4.0) end
-//! service on 2026-11-24 and are not in the table (owner's rule); the code for
-//! groups, streams and searches stays for models that bring them back.
+//! no streaming, 1K / 1.5K / 2K (5.5 also explicit sizes up to 8,294,400
+//! pixels, 3840x2160 at 16:9), up to 10 reference images, `background`
+//! (transparent / opaque; 5.5 also auto), `safety_identifier`. Seedream 4.0
+//! (`doubao-seedream-4-0-260415`, Ark's successor of 4.0 250828): image
+//! groups (`sequential_image_generation`) and streaming, 1K / 2K / 4K, up to
+//! 14 reference images, JPEG only, no background. Ark documents
+//! `safety_identifier` for the 5.x models only, but 4.0 accepts it (measured
+//! 2026-12-12), so it is sent; its responses name the model
+//! `doubao-seedream-4-0-20260415`, the other id Ark lists for it. 5.0 lite,
+//! 4.5 and 4.0 250828 ended service on 2026-11-24 and are not in the table
+//! (owner's rule). No model in the table searches; the code for searches stays
+//! for models that bring them back.
 //!
 //! **Conversation** (the owner's rule): a request sends only the new message's
 //! text (its text parts, an album's captions included, joined by line breaks)
@@ -21,14 +29,18 @@
 //! tutorial), then the attached ones. Earlier turns are not sent (the API has no
 //! conversation); a system prompt is an error.
 //!
-//! **Defaults** (D3, D79 and the owner): Ark's default resolution tier, which
-//! is also the largest (5.5 / 5.0 pro / flash 2K, the others 4K), with the aspect ratio left to the model ("方式
+//! **Defaults** (D3, D79 and the owner): Ark's default resolution tier, 2K
+//! (5.5, 5.0 pro, flash; on 5.5 the reply notes that `+size=4K` gives the
+//! largest, which costs more), or the largest where every size costs the same
+//! (4.0: 4K; Ark's default is 2K), with the aspect ratio left to the model ("方式
 //! 1（推荐）"; an aspect option sends the pixels of Ark's tier × ratio table, or
 //! computed ones for other ratios), `watermark: false` (Ark's default adds "AI
 //! 生成"), PNG where the format can be set (lossless; Ark's 5.0 default is
-//! jpeg, 4.x are jpeg only), `response_format: b64_json` (no 24-hour URLs to
+//! jpeg, 4.0 is jpeg only: `output_format` is a 400, measured 2026-12-12),
+//! `response_format: b64_json` (no 24-hour URLs to
 //! fetch), groups off (`sequential_image_generation: disabled`) unless `n=`
-//! asks for up to n images (`auto`, `max_images`; references + images ≤ 15).
+//! asks for up to n images (`auto`, `max_images`; references + images ≤ 15;
+//! the model decides how many: measured 2026-12-12, `max_images: 2` made one).
 //! Ark documents no moderation or safety switch. The models that stream are
 //! streamed (each image as it is done) unless `+s`: Ark reports a search only
 //! at the end of a stream, so a searched request is not streamed and the
@@ -36,18 +48,23 @@
 //! search in `usage.tool_usage.web_search`; 0, "未搜索", is noted).
 //!
 //! **Options**: `size=1K` `2K` `4K`, the resolution tiers the model has (Ark's
-//! 1.5K and 3K have no option); `ar=` aspect ratios (as pixels; Ark takes any
-//! ratio in [1/16, 16] within the model's pixel range); `n=` image groups;
-//! `bg=` background; `q=` the prompt optimization mode (`standard`, Ark's
-//! "质量更高", or `fast` on 5.0 pro).
-//! Layer decomposition, its OCR and interactive editing by coordinates have
-//! no option.
+//! 1.5K has no option); on 5.5 `size=4K` is the largest explicit size of the
+//! aspect ratio within its pixel range ([`largest`]: 3840x2160 at 16:9,
+//! 2880x2880 at 1:1); without `ar=` the ratio is the first reference image's
+//! (read from its header), else 1:1 (no reference, or its size unknown), and
+//! the reply notes it (the owner's rule); `ar=` aspect ratios (as
+//! pixels; Ark takes any ratio in [1/16, 16] within the model's pixel range);
+//! `n=` image groups (4.0); `bg=` background; `q=` the prompt optimization
+//! mode (`standard`, Ark's "质量更高", or `fast` on 5.0 pro and 4.0).
+//! Layer decomposition (priced apart on 5.0 pro, ¥0.15 / ¥0.30 per image as of
+//! 2026-12-12), its OCR and interactive editing by coordinates have no option.
 //!
 //! **Cost** (no cost in responses): CNY list prices per image, input images
-//! included (5.5 ¥0.05 each, 5.0 pro the first free then ¥0.02), output by
-//! the image's pixels (5.5 ¥0.13 up to 2.61M px, ¥0.23 up to 4.63M; 5.0 pro
-//! ¥0.30 / ¥0.60 above 2.61M; flash ¥0.12),
-//! for the `generated_images` Ark reports ("因审核等原因未成功输出的图片不计费").
+//! included (5.5 ¥0.05 each, 5.0 pro the first free then ¥0.02, 4.0 free),
+//! output by the image's pixels (5.5 ¥0.13 up to 2.61M px, ¥0.23 up to 4.63M,
+//! ¥0.52 up to 8.30M; 5.0 pro ¥0.30 / ¥0.60 above 2.61M; flash ¥0.12; 4.0
+//! ¥0.20 at every size), for the `generated_images` Ark reports
+//! ("因审核等原因未成功输出的图片不计费"; a 4.0 group "按实际生成的图片数量计费").
 //! The image API's web search has no listed price (not estimated; noted).
 //!
 //! Errors are Ark's `{"error":{"code","message",…}}` ([`super::error_from_json`]);
@@ -66,7 +83,7 @@ use super::{ArkConfig, error_from_json};
 use crate::error::{ErrorKind, LlmError, Retry};
 use crate::event::StreamEvent;
 use crate::openrouter::options::{Applied, overlay};
-use crate::request::{self, Generation, Requested, RouteCaps, Tool};
+use crate::request::{self, Generation, Raise, Requested, RouteCaps, Tool};
 use crate::{BlobLoader, CallInput, CallOutcome, EventSink, MediaClass, Observer, Prepared, classify_mime};
 
 pub const DIALECT: &str = "ark.images";
@@ -92,6 +109,9 @@ pub struct Spec {
     pub max_refs: usize,
     /// Resolution tiers (`size: "2K"`), smallest first.
     pub tiers: &'static [&'static str],
+    /// A `size=` above the tiers, sent as the largest explicit `WxH` of the
+    /// aspect ratio within [`Spec::pixels`] ([`largest`]; 5.5's `4K`).
+    pub top_size: Option<&'static str>,
     /// Ark's tier × ratio → pixels table ("模型实际映射的宽高像素参考值").
     pub table: &'static [(&'static str, &'static str, u32, u32)],
     /// Total pixels of an explicit `WxH` size.
@@ -142,16 +162,49 @@ const TABLE_5: &[(&str, &str, u32, u32)] = &[
     ("2K", "21:9", 3136, 1344),
 ];
 
+/// 4.0: 1K, 2K, 4K.
+const TABLE_40: &[(&str, &str, u32, u32)] = &[
+    ("1K", "1:1", 1024, 1024),
+    ("1K", "4:3", 1152, 864),
+    ("1K", "3:4", 864, 1152),
+    ("1K", "16:9", 1280, 720),
+    ("1K", "9:16", 720, 1280),
+    ("1K", "3:2", 1248, 832),
+    ("1K", "2:3", 832, 1248),
+    ("1K", "21:9", 1512, 648),
+    ("2K", "1:1", 2048, 2048),
+    ("2K", "4:3", 2304, 1728),
+    ("2K", "3:4", 1728, 2304),
+    ("2K", "16:9", 2848, 1600),
+    ("2K", "9:16", 1600, 2848),
+    ("2K", "3:2", 2496, 1664),
+    ("2K", "2:3", 1664, 2496),
+    ("2K", "21:9", 3136, 1344),
+    ("4K", "1:1", 4096, 4096),
+    ("4K", "4:3", 4704, 3520),
+    ("4K", "3:4", 3520, 4704),
+    ("4K", "16:9", 5504, 3040),
+    ("4K", "9:16", 3040, 5504),
+    ("4K", "3:2", 4992, 3328),
+    ("4K", "2:3", 3328, 4992),
+    ("4K", "21:9", 6240, 2656),
+];
+
 /// [1280x720, 2048x2048x1.1025].
 const PIXELS_5: (u64, u64) = (921_600, 4_624_220);
+/// 5.5: [1280x720, 2880x2880] ("16:9 比例下最高生成规格为 3840 × 2160").
+const PIXELS_55: (u64, u64) = (921_600, 8_294_400);
 /// "P ≤ 2.61M" (M = 10⁶: Ark writes 2048x2048x1.1025 = 4,624,220 as "4.63M").
 const P_2_61M: u64 = 2_610_000;
+/// "2.61M < P ≤ 4.63M".
+const P_4_63M: u64 = 4_630_000;
 
 const SEEDREAM_5: Spec = Spec {
     id: "",
     name: "",
     max_refs: 10,
     tiers: &["1K", "1.5K", "2K"],
+    top_size: None,
     table: TABLE_5,
     pixels: PIXELS_5,
     groups: false,
@@ -164,14 +217,16 @@ const SEEDREAM_5: Spec = Spec {
     output_cny: &[(u64::MAX, 0.0)],
 };
 
-/// Ark's image models (2026-11-13).
+/// Ark's image models (2026-11-13; 4.0 260415 and 5.5's 4K 2026-12-12).
 pub const MODELS: &[Spec] = &[
     Spec {
         id: "doubao-seedream-5-5-261028",
         name: "Seedream 5.5",
+        top_size: Some("4K"),
+        pixels: PIXELS_55,
         backgrounds: &["auto", "transparent", "opaque"],
         input_cny: (0.05, 0.05),
-        output_cny: &[(P_2_61M, 0.13), (u64::MAX, 0.23)],
+        output_cny: &[(P_2_61M, 0.13), (P_4_63M, 0.23), (u64::MAX, 0.52)],
         ..SEEDREAM_5
     },
     Spec {
@@ -188,6 +243,24 @@ pub const MODELS: &[Spec] = &[
         output_cny: &[(u64::MAX, 0.12)],
         ..SEEDREAM_5
     },
+    Spec {
+        id: "doubao-seedream-4-0-260415",
+        name: "Seedream 4.0",
+        max_refs: 14,
+        tiers: &["1K", "2K", "4K"],
+        table: TABLE_40,
+        pixels: (921_600, 16_777_216),
+        groups: true,
+        // JPEG only: `output_format` is a 400 "not supported by the current model" (measured 2026-12-12).
+        formats: false,
+        backgrounds: &[],
+        prompt_modes: &["standard", "fast"],
+        // Documented for 5.x only, but accepted (measured 2026-12-12).
+        safety_identifier: true,
+        input_cny: (0.0, 0.0),
+        output_cny: &[(u64::MAX, 0.20)],
+        ..SEEDREAM_5
+    },
 ];
 
 pub fn spec(model: &str) -> Option<&'static Spec> {
@@ -201,12 +274,31 @@ pub fn card(s: &'static Spec) -> crate::card::ModelCard {
     let mut c = card::ModelCard::default();
     c.caps(&Caps(Some(s)));
     c.row(OUTPUT, "resolution tiers (size=)", s.tiers.join(", "));
+    if let Some(top) = s.top_size {
+        let at = |r: &str| largest(s, r).map(|(w, h)| format!("{w}x{h}")).unwrap_or_default();
+        c.row(
+            OUTPUT,
+            format!("size={top}"),
+            format!(
+                "the largest explicit size of the aspect ratio: {} at 16:9, {} at 1:1; without ar= the first \
+                 reference image's ratio, else 1:1",
+                at("16:9"),
+                at("1:1")
+            ),
+        );
+    }
     c.row(OUTPUT, "explicit sizes", format!("{} to {} pixels", card::n(s.pixels.0), card::n(s.pixels.1)));
     if s.groups {
-        c.row(OUTPUT, "image groups", "yes (several related images, streamed)");
+        c.row(
+            OUTPUT,
+            "image groups (n=)",
+            format!("up to n related images, the model decides how many; with the references at most {GROUP_TOTAL}; streamed"),
+        );
     }
     if s.formats {
         c.row(OUTPUT, "formats", "output_format can be set");
+    } else {
+        c.row(OUTPUT, "format", "JPEG only");
     }
     if !s.backgrounds.is_empty() {
         c.row(OUTPUT, "backgrounds (bg=)", s.backgrounds.join(", "));
@@ -278,15 +370,63 @@ fn ratio(r: &str) -> Option<(u64, u64)> {
     (a > 0 && b > 0).then_some((a, b))
 }
 
-/// The pixels for `tier` at ratio `r`: Ark's table, else the largest size of
-/// exactly that ratio with about the tier's 1:1 pixel count, within the range.
-pub fn dimensions(spec: &Spec, tier: &str, r: &str) -> Result<(u32, u32), String> {
+/// `r` reduced (`10:8` is 5:4), within Ark's range of ratios.
+fn reduced(spec: &Spec, r: &str) -> Result<(u64, u64), String> {
     let (a, b) = ratio(r).ok_or_else(|| format!("`{r}` is not an aspect ratio"))?;
     let g = gcd(a, b);
     let (a, b) = (a / g, b / g);
-    if a > 16 * b || b > 16 * a {
+    if a > b.saturating_mul(16) || b > a.saturating_mul(16) {
         return Err(format!("aspect ratio {r} is outside Ark's range for `{}` (1:16 to 16:1)", spec.id));
     }
+    // Sizes are computed from the terms: keep them small enough to multiply.
+    if a.max(b) > 100_000 {
+        return Err(format!("aspect ratio {r}: write it with smaller numbers, like 21:9"));
+    }
+    Ok((a, b))
+}
+
+/// The largest size of ratio `r` within the model's pixel range: exactly the
+/// ratio (w = a·k, h = b·k), unless the ratio's sides rounded down give more
+/// than 1% more pixels (ratios of large numbers). 5.5's `size=4K`: 3840x2160
+/// at 16:9 (Ark's own example of its largest), 2880x2880 at 1:1; the sides
+/// need not be multiples of 16 (3324x2493 at 4:3 was taken, measured 2026-12-12).
+pub fn largest(spec: &Spec, r: &str) -> Result<(u32, u32), String> {
+    let (a, b) = reduced(spec, r)?;
+    let (lo, hi) = spec.pixels;
+    let k = (hi / (a * b)).isqrt();
+    let exact = (a * k, b * k);
+    // h ≤ √(hi·b/a) and w ≤ h·a/b, so w·h ≤ hi.
+    let h = (hi * b / a).isqrt();
+    let rounded = (h * a / b, h);
+    let (w, h) = if exact.0 * exact.1 * 100 >= rounded.0 * rounded.1 * 99 { exact } else { rounded };
+    if w * h < lo || w <= 14 || h <= 14 {
+        return Err(format!("aspect ratio {r} gives no size within `{}`'s pixel range ({lo}–{hi} pixels)", spec.id));
+    }
+    Ok((w as u32, h as u32))
+}
+
+/// The aspect ratio of the top size without `ar=` (the owner's rule): the
+/// first reference image's (`first`: none, size unknown, or its pixels), else
+/// 1:1; and why, for the reply's note.
+fn top_ratio(spec: &Spec, first: Option<Option<(u32, u32)>>) -> (String, String) {
+    let square = |why: String| ("1:1".to_string(), why);
+    match first {
+        None => square("no reference image".into()),
+        Some(None) => square("the first reference image's size is unknown".into()),
+        Some(Some((w, h))) if u64::from(w.max(h)) > 16 * u64::from(w.min(h)) => {
+            square(format!("the first reference image, {w}x{h}, is outside Ark's 1:16 to 16:1"))
+        }
+        Some(Some((w, h))) => match reduced(spec, &format!("{w}:{h}")) {
+            Ok((a, b)) => (format!("{a}:{b}"), format!("the first reference image's, {w}x{h}")),
+            Err(_) => square(format!("the first reference image's {w}x{h} has no usable ratio")),
+        },
+    }
+}
+
+/// The pixels for `tier` at ratio `r`: Ark's table, else the largest size of
+/// exactly that ratio with about the tier's 1:1 pixel count, within the range.
+pub fn dimensions(spec: &Spec, tier: &str, r: &str) -> Result<(u32, u32), String> {
+    let (a, b) = reduced(spec, r)?;
     let same = |x: &str| ratio(x).is_some_and(|(c, d)| c * b == d * a);
     if let Some(&(_, _, w, h)) = spec.table.iter().find(|(t, x, _, _)| *t == tier && same(x)) {
         return Ok((w, h));
@@ -318,6 +458,9 @@ struct Inputs {
     prompt: String,
     /// Data URLs, references first.
     images: Vec<String>,
+    /// The first image's pixel size (`Some(None)`: not known), for 5.5's
+    /// `size=4K` without `ar=`.
+    first: Option<Option<(u32, u32)>>,
     /// Images of the replied-to answer (they come first).
     edited: usize,
     /// Earlier turns with content that is not sent.
@@ -341,12 +484,14 @@ async fn inputs(history: &[Turn], model: &str, blobs: &dyn BlobLoader) -> Result
         )));
     }
     let mut images = Vec::new();
+    let mut first = None;
     // A reply to an answer with images edits them (the previous turn).
     let replied = last.checked_sub(1).map(|i| &history[i]).filter(|t| t.role == Role::Assistant);
     if let Some(t) = replied {
         for p in &t.parts {
-            if let Part::Image { blob, thought: false, .. } = p {
+            if let Part::Image { blob, dims, thought: false, .. } = p {
                 let bytes = crate::provider::load(blobs, blob).await?;
+                first.get_or_insert_with(|| dims.or_else(|| image_dims(&bytes)));
                 images.push(data_url(&blob.mime, &bytes));
             }
         }
@@ -366,8 +511,9 @@ async fn inputs(history: &[Turn], model: &str, blobs: &dyn BlobLoader) -> Result
                     texts.push(text);
                 }
             }
-            Part::Image { blob, .. } => {
+            Part::Image { blob, dims, .. } => {
                 let bytes = crate::provider::load(blobs, blob).await?;
+                first.get_or_insert_with(|| dims.or_else(|| image_dims(&bytes)));
                 images.push(data_url(&blob.mime, &bytes));
             }
             Part::File { blob, filename, .. } => {
@@ -379,6 +525,7 @@ async fn inputs(history: &[Turn], model: &str, blobs: &dyn BlobLoader) -> Result
                     )));
                 }
                 let bytes = crate::provider::load(blobs, blob).await?;
+                first.get_or_insert_with(|| image_dims(&bytes));
                 images.push(data_url(&blob.mime, &bytes));
             }
             Part::RemoteMedia { url, .. } => {
@@ -392,7 +539,74 @@ async fn inputs(history: &[Turn], model: &str, blobs: &dyn BlobLoader) -> Result
     if prompt.trim().is_empty() {
         return Err(err(format!("`{model}` needs a prompt: the message has no text")));
     }
-    Ok(Inputs { prompt, images, edited, unsent_history })
+    Ok(Inputs { prompt, images, first, edited, unsent_history })
+}
+
+/// An image's pixel size from its header (PNG, JPEG, GIF, WebP, BMP); `None`
+/// for other formats or a header that cannot be read.
+fn image_dims(b: &[u8]) -> Option<(u32, u32)> {
+    let le16 = |i: usize| Some(u32::from(u16::from_le_bytes(b.get(i..i + 2)?.try_into().ok()?)));
+    let le24 = |i: usize| b.get(i..i + 3).map(|s| u32::from(s[0]) | u32::from(s[1]) << 8 | u32::from(s[2]) << 16);
+    let le32 = |i: usize| Some(u32::from_le_bytes(b.get(i..i + 4)?.try_into().ok()?));
+    let be32 = |i: usize| Some(u32::from_be_bytes(b.get(i..i + 4)?.try_into().ok()?));
+    let (w, h) = if b.starts_with(b"\x89PNG\r\n\x1a\n") && b.get(12..16) == Some(b"IHDR") {
+        (be32(16)?, be32(20)?)
+    } else if b.starts_with(b"GIF87a") || b.starts_with(b"GIF89a") {
+        (le16(6)?, le16(8)?)
+    } else if b.starts_with(b"RIFF") && b.get(8..12) == Some(b"WEBP") {
+        match b.get(12..16)? {
+            b"VP8 " => (le16(26)? & 0x3FFF, le16(28)? & 0x3FFF),
+            b"VP8L" => {
+                let v = le32(21)?;
+                ((v & 0x3FFF) + 1, ((v >> 14) & 0x3FFF) + 1)
+            }
+            b"VP8X" => (le24(24)? + 1, le24(27)? + 1),
+            _ => return None,
+        }
+    } else if b.starts_with(b"BM") {
+        // BITMAPCOREHEADER (12 bytes) has 16-bit sides; the others 32-bit, the
+        // height negative for top-down rows.
+        if le32(14)? == 12 { (le16(18)?, le16(20)?) } else { (le32(18)?, le32(22)?.cast_signed().unsigned_abs()) }
+    } else if b.starts_with(&[0xFF, 0xD8]) {
+        jpeg_dims(b)?
+    } else {
+        return None;
+    };
+    (w > 0 && h > 0).then_some((w, h))
+}
+
+/// A JPEG's size from its frame header (SOFn), walking the segments before it.
+fn jpeg_dims(b: &[u8]) -> Option<(u32, u32)> {
+    let be16 = |i: usize| Some(u16::from_be_bytes(b.get(i..i + 2)?.try_into().ok()?));
+    let mut i = 2;
+    loop {
+        if *b.get(i)? != 0xFF {
+            return None;
+        }
+        // Fill bytes (0xFF) may come before a marker.
+        while *b.get(i + 1)? == 0xFF {
+            i += 1;
+        }
+        let marker = b[i + 1];
+        i += 2;
+        match marker {
+            // Markers without a segment.
+            0x01 | 0xD0..=0xD8 => {}
+            // The image data or its end before any frame header.
+            0xD9 | 0xDA => return None,
+            // SOF0–SOF15 (not DHT, JPG, DAC): length, precision, height, width.
+            0xC0..=0xCF if !matches!(marker, 0xC4 | 0xC8 | 0xCC) => {
+                return Some((u32::from(be16(i + 5)?), u32::from(be16(i + 3)?)));
+            }
+            _ => {
+                let len = usize::from(be16(i)?);
+                if len < 2 {
+                    return None;
+                }
+                i += len;
+            }
+        }
+    }
 }
 
 /// Whether `req` asks for anything (`tier=default|auto` changes nothing).
@@ -466,22 +680,34 @@ pub async fn prepare(
         )));
     }
     let tier = match &req.image_size {
-        Some(t) if spec.tiers.contains(&t.as_str()) => t.clone(),
+        Some(t) if spec.tiers.contains(&t.as_str()) || spec.top_size == Some(t.as_str()) => t.clone(),
         Some(t) => {
-            let letters: Vec<&str> = spec.tiers.iter().copied().filter(|t| matches!(*t, "1K" | "2K" | "4K")).collect();
+            let letters: Vec<&str> =
+                spec.tiers.iter().copied().chain(spec.top_size).filter(|t| matches!(*t, "1K" | "2K" | "4K")).collect();
             return Err(err(format!("image size {t} is not available for `{model}`; sizes: {}", letters.join(", "))));
         }
         None => spec.tiers.last().copied().unwrap_or("2K").to_string(),
     };
-    let size = match &req.aspect_ratio {
+    // Above Ark's tiers (5.5's 4K): explicit pixels, the largest of the ratio.
+    let top = spec.top_size == Some(tier.as_str());
+    let mut size = match &req.aspect_ratio {
         Some(r) => {
-            let (w, h) = dimensions(spec, &tier, r).map_err(LlmError::request)?;
+            let (w, h) = if top { largest(spec, r) } else { dimensions(spec, &tier, r) }.map_err(LlmError::request)?;
             Some((format!("{w}x{h}"), r.clone()))
         }
         None => None,
     };
 
     let ins = inputs(input.history, model, blobs).await?;
+    // The top size without `ar=` (the owner's rule): the first reference
+    // image's aspect ratio, else 1:1; the reply says which.
+    let mut ratio_note = None;
+    if top && size.is_none() {
+        let (r, why) = top_ratio(spec, ins.first);
+        let (w, h) = largest(spec, &r).map_err(LlmError::request)?;
+        ratio_note = Some(format!("size {tier} is {w}x{h}, aspect ratio {r} ({why}); add +ar= for another"));
+        size = Some((format!("{w}x{h}"), r));
+    }
     // A reply that edits nothing would ignore the conversation (owner's rule: an error).
     if ins.unsent_history {
         return Err(err(format!(
@@ -514,7 +740,12 @@ pub async fn prepare(
     let mut applied = Vec::new();
     let mut settings = Vec::new();
     let mut warnings = Vec::new();
-    let notes = Vec::new();
+    let mut notes = Vec::new();
+    // Ark's default tier, where the largest size costs more (D79).
+    if let Some(top) = spec.top_size.filter(|t| user.image_size.is_none() && *t != tier) {
+        notes.extend(request::raise_note(&[Raise::new("image size", tier.clone(), top, format!("+size={top}"))]));
+    }
+    notes.extend(ratio_note);
     let mut body = json!({"model": model, "prompt": ins.prompt});
     if !ins.images.is_empty() {
         body["image"] = if ins.images.len() == 1 { json!(ins.images[0]) } else { json!(ins.images) };
