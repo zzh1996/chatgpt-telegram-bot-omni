@@ -153,7 +153,7 @@ pub fn price(model: &str, tier: Tier, now: i64) -> Option<Price> {
             Flex => r(0.75, 0.0375, 3.75),
             Priority => r(2.70, 0.135, 13.50),
         }),
-        "gemini-4-carbon" | "gemini-4-argon" => single(match (tier, intro_g4) {
+        "gemini-4-carbon" => single(match (tier, intro_g4) {
             (Standard, true) => r(2.00, 0.10, 10.00),
             (Flex, true) => r(1.00, 0.05, 5.00),
             (Priority, true) => r(3.60, 0.18, 18.00),

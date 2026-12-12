@@ -242,9 +242,6 @@ spec = "anthropic:claude-haiku-5-5"
 name = "g"
 spec = "google:gemini-4-carbon"
 [[aliases]]
-name = "g4a"
-spec = "google:gemini-4-argon"
-[[aliases]]
 name = "g4h"
 spec = "google:gemini-4-hydrogen"
 [[aliases]]
@@ -503,9 +500,6 @@ spec = "openrouter:anthropic/claude-haiku-5.5"
 [[aliases]]
 name = "og"
 spec = "openrouter:google/gemini-4-carbon"
-[[aliases]]
-name = "og4a"
-spec = "openrouter:google/gemini-4-argon"
 [[aliases]]
 name = "og4h"
 spec = "openrouter:google/gemini-4-hydrogen"

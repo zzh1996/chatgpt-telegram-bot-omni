@@ -125,7 +125,6 @@ fn table_covers_the_configured_aliases() {
         "gemini-4-neon",
         "gemini-4-hydrogen",
         "gemini-4-carbon",
-        "gemini-4-argon",
         "gemini-3.1-pro-preview",
         "gemini-3.8-flash",
         "gemini-3.6-flash",
@@ -134,7 +133,9 @@ fn table_covers_the_configured_aliases() {
         assert!(g.knows(id), "{id}");
         assert!(pricing::price(id, Tier::Standard, NOW).is_some(), "{id}");
     }
-    for gone in ["gemini-3.7-flash", "gemini-3.5-flash", "gemini-2.5-flash", "gemini-2.5-flash-image"] {
+    // Gemini 4 Argon: shut down (routed to Carbon) on 2026-12-15.
+    for gone in ["gemini-4-argon", "gemini-3.7-flash", "gemini-3.5-flash", "gemini-2.5-flash", "gemini-2.5-flash-image"]
+    {
         assert!(!g.knows(gone), "{gone}");
     }
     assert!(!g.knows("gemini-3.8-flash-tts"));
@@ -206,7 +207,7 @@ async fn per_model_thinking_and_output_defaults() {
     let capped = Google::new(c).unwrap();
     let p = prep_full(&capped, "gemini-3.8-flash", &[], &hi(), &[], &Blobs::none(), None).await.unwrap();
     assert_eq!(p.body["generationConfig"]["maxOutputTokens"], 32_000);
-    let p = prep_full(&capped, "gemini-4-argon", &[], &hi(), &[], &Blobs::none(), None).await.unwrap();
+    let p = prep_full(&capped, "gemini-4-carbon", &[], &hi(), &[], &Blobs::none(), None).await.unwrap();
     assert_eq!(p.body["generationConfig"]["maxOutputTokens"], 393_216);
 
     let p = prep("gemini-nano-banana-2.1", &[], &hi()).await.unwrap();
@@ -244,7 +245,7 @@ async fn per_model_thinking_and_output_defaults() {
     assert_eq!(p.settings, vec!["effort minimal"]);
     assert_eq!(p.applied[1].source, "option");
 
-    // Gemini 4 Hydrogen: high by default, xhigh the highest; long decode like Carbon and Argon.
+    // Gemini 4 Hydrogen: high by default, xhigh the highest; long decode like Carbon.
     let p = prep("gemini-4-hydrogen", &[], &hi()).await.unwrap();
     assert_eq!(p.body["generationConfig"]["thinkingConfig"]["thinkingLevel"], "high");
     assert_eq!(p.body["generationConfig"]["maxOutputTokens"], 393_216);
@@ -426,7 +427,7 @@ async fn maps_takes_the_latest_location() {
         prep("gemini-4-neon", &[flag("m")], &history).await.unwrap().body["toolConfig"]["retrievalConfig"].is_object()
     );
 
-    let p = prep("gemini-4-argon", &[flag("m")], &hi()).await.unwrap();
+    let p = prep("gemini-3.8-flash", &[flag("m")], &hi()).await.unwrap();
     assert_eq!(p.body["toolConfig"], json!({"includeServerSideToolInvocations": true}), "no position");
     assert_eq!(p.settings, vec!["effort medium", "Google Maps (no position sent)"]);
 
@@ -1982,7 +1983,7 @@ async fn answers_of_other_apis_and_earlier_files_are_noted() {
     let q = || Turn::user_text("q");
     let switched = "an earlier answer by another model or API is sent as text only, without its reasoning";
     let code = "+c starts a new code environment: files from earlier answers are not in it";
-    let h = [q(), answer(DIALECT, "gemini-4-argon", vec![reasoning()]), q()];
+    let h = [q(), answer(DIALECT, "gemini-3.8-flash", vec![reasoning()]), q()];
     let p = prep("gemini-4-carbon", &[], &h).await.unwrap();
     assert!(!p.notes.iter().any(|n| n == switched), "{:?}", p.notes);
     let h = [q(), answer("openai.responses", "gpt-6.2-sol", vec![reasoning()]), q()];

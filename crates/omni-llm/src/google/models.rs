@@ -230,11 +230,12 @@ const GEMINI_36_FLASH: ModelSpec =
 /// The table (2026-11-12). Levels from the thinking guide's per-model table;
 /// tools from the model pages' capability lists and the tools' "supported
 /// models" tables; Search together with Maps on "Gemini 3.5 Flash and later".
+/// Gemini 4 Argon is gone: Google shuts it down (routes it to Carbon) on
+/// 2026-12-15 (deprecations page, 2026-12-12).
 pub const MODELS: &[ModelSpec] = &[
     ModelSpec { thinking: Thinking::Levels(LEVELS_XHML), default_level: Some("high"), ..gemini4("gemini-4-neon") },
     ModelSpec { thinking: Thinking::Levels(LEVELS_XHML), default_level: Some("high"), ..gemini4("gemini-4-hydrogen") },
     ModelSpec { default_level: Some("medium"), maps_position: false, ..gemini4("gemini-4-carbon") },
-    ModelSpec { default_level: Some("medium"), ..gemini4("gemini-4-argon") },
     GEMINI_38_FLASH,
     GEMINI_36_FLASH,
     // "Gemini 3.5 Flash and later" for Search + Maps: taken to include 3.5 Flash-Lite
