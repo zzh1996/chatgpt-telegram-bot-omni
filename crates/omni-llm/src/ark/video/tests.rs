@@ -236,6 +236,7 @@ fn task(id: &str, model: &str, made: i64, draft: bool) -> Value {
 }
 
 const S25: &str = "doubao-seedance-2-5-260628";
+const FLASH: &str = "doubao-seedance-2-5-flash-261115";
 const S20: &str = "doubao-seedance-2-0-260128";
 const FAST: &str = "doubao-seedance-2-0-fast-260128";
 const MINI: &str = "doubao-seedance-2-0-mini-260615";
@@ -263,23 +264,35 @@ async fn defaults_are_arks_resolution_with_audio_and_no_watermark() {
     );
     assert_eq!(p.settings, ["text-to-video", "resolution 720p", "with audio", "no watermark"]);
     assert!(p.warnings.is_empty(), "{:?}", p.warnings);
-    // Ark's default (720p) costs less than the highest: the note names the option (D79).
-    assert_eq!(p.notes, ["video resolution is 720p by default, not the highest (1080p); add +size=2K"]);
+    // Ark's default (720p) costs less than the highest (4K): the note names the option (D79).
+    assert_eq!(p.notes, ["video resolution is 720p by default, not the highest (4k); add +size=4K"]);
     // Asked for: no note.
     let p = prep(S25, &[kv("size", "2K")]).await.unwrap();
     assert_eq!((p.body["resolution"].as_str(), p.notes.len()), (Some("1080p"), 0));
+    let p = prep(S25, &[kv("size", "4K")]).await.unwrap();
+    assert_eq!((p.body["resolution"].as_str(), p.notes.len()), (Some("4k"), 0));
+    assert_eq!(p.settings[1], "resolution 4k");
     assert_eq!(p.max_tokens(), None);
-    assert!(ark().knows(S25) && ark().knows(S20) && ark().knows(FAST) && ark().knows(MINI));
-    // 2.0: 720p of up to 4K, with the note; fast and mini: 720p, their highest, no note.
+    for model in [S25, FLASH, S20, FAST, MINI] {
+        assert!(ark().knows(model), "{model}");
+    }
+    // 2.0: 720p of up to 4K, with the note; 2.5 flash, 2.0 fast and mini: 720p, their highest, no note.
     let p = prep(S20, &[]).await.unwrap();
     assert_eq!(p.body["resolution"], "720p");
     assert_eq!(p.notes, ["video resolution is 720p by default, not the highest (4k); add +size=4K"]);
-    for model in [FAST, MINI] {
+    for model in [FLASH, FAST, MINI] {
         let p = prep(model, &[]).await.unwrap();
         assert_eq!(p.body["resolution"], "720p", "{model}");
         assert!(p.warnings.is_empty() && p.notes.is_empty(), "{model}: {:?} {:?}", p.warnings, p.notes);
     }
-    for model in [S20, FAST, MINI] {
+    // 2.5 flash: the same request shape as 2.5 (measured 2026-12-12: a 4 s 480p 16:9 text-to-video task).
+    let p = prep(FLASH, &[kv("size", "1K"), kv("ar", "16:9"), kv("sec", "4")]).await.unwrap();
+    assert_eq!(
+        p.body,
+        json!({"model": FLASH, "content": [{"type": "text", "text": "一只猫"}], "resolution": "720p",
+               "duration": 4, "ratio": "16:9", "generate_audio": true, "watermark": false, "safety_identifier": "u-hash"})
+    );
+    for model in [FLASH, S20, FAST, MINI] {
         assert_eq!(prep(model, &[]).await.unwrap().body["generate_audio"], true, "{model}");
     }
     // `audio=off`: a silent video (Ark's default is on).
@@ -303,13 +316,16 @@ async fn options_are_checked_per_model() {
     assert_eq!(p.applied.iter().filter(|a| a.source == "option").count(), 3);
     assert_eq!(prep(S25, &[kv("ar", "21:9")]).await.unwrap().body["ratio"], "21:9");
     assert_eq!(prep(S20, &[kv("size", "4K")]).await.unwrap().body["resolution"], "4k");
-    assert!(prep_err(S25, &[kv("size", "4K")]).await.contains("sizes: 1K (720p), 2K (1080p)"));
+    assert_eq!(prep(S25, &[kv("size", "4K")]).await.unwrap().body["resolution"], "4k");
+    assert!(prep_err(FLASH, &[kv("size", "4K")]).await.contains("sizes: 1K (720p)"));
     assert!(prep_err(FAST, &[kv("size", "2K")]).await.contains("sizes: 1K (720p)"));
     assert!(prep_err(S25, &[kv("ar", "5:4")]).await.contains("ratios: 16:9, 4:3, 1:1, 3:4, 9:16, 21:9"));
     assert!(prep_err(S25, &[kv("sec", "31")]).await.contains("videos of 4–30 s"));
+    assert!(prep_err(FLASH, &[kv("sec", "31")]).await.contains("videos of 4–30 s"));
+    assert_eq!(prep(FLASH, &[kv("sec", "30")]).await.unwrap().body["duration"], 30);
     assert!(prep_err(S20, &[kv("sec", "16")]).await.contains("videos of 4–15 s"));
     // No model in the table has a flex tier.
-    for model in [S25, S20, FAST, MINI] {
+    for model in [S25, FLASH, S20, FAST, MINI] {
         assert!(prep_err(model, &[kv("tier", "flex")]).await.contains("no service tiers"), "{model}");
     }
     // What video models do not take.
@@ -330,7 +346,11 @@ async fn drafts_are_480p_on_seedance_2_5() {
     assert!(p.settings.contains(&"draft (480p)".to_string()), "{:?}", p.settings);
     assert!(prep_err(S25, &[kv("q", "draft"), kv("size", "2K")]).await.contains("a draft is 480p"));
     assert!(prep_err(S25, &[kv("q", "high")]).await.contains("modes: draft"));
-    assert!(prep_err(S20, &[kv("q", "draft")]).await.contains("draft mode is on Seedance 2.5"));
+    // Not on 2.5 flash (measured 2026-12-12: `draft: true` is a 400 "draft is not supported") nor on 2.0.
+    for model in [FLASH, S20] {
+        let e = prep_err(model, &[kv("q", "draft")]).await;
+        assert!(e.contains("draft mode is only on Seedance 2.5 (not 2.5 flash)"), "{model}: {e}");
+    }
     assert!(prep_err(S25, &[kv("q", "final")]).await.contains("`+q=final` to a draft video"));
 }
 
@@ -371,8 +391,16 @@ async fn images_are_frames_or_references() {
     assert!(other_notes(&p.notes).is_empty(), "an edit chain: {:?}", p.notes);
     // What models cannot take.
     let ten: Vec<Part> = std::iter::once(Part::text("x")).chain((0..10).map(|_| a.clone())).collect();
-    let e = prep_with(S20, &[], &[user(ten)], &blobs).await.unwrap_err();
+    let e = prep_with(S20, &[], &[user(ten.clone())], &blobs).await.unwrap_err();
     assert!(e.message.contains("at most 9 reference images"), "{}", e.message);
+    // 2.5 flash: up to 10 (2.5: 30).
+    let p = prep_with(FLASH, &[], &[user(ten.clone())], &blobs).await.unwrap();
+    assert_eq!(p.settings[0], "reference-to-video: 10 images");
+    let mut eleven = ten;
+    eleven.push(a.clone());
+    let e = prep_with(FLASH, &[], &[user(eleven.clone())], &blobs).await.unwrap_err();
+    assert!(e.message.contains("at most 10 reference images (11 given)"), "{}", e.message);
+    assert!(prep_with(S25, &[], &[user(eleven)], &blobs).await.is_ok());
     let (gif, bgif) = photo(b"GIF89a", "image/svg+xml", false);
     let e = prep_with(S25, &[], &[user(vec![gif])], &Blobs(vec![bgif])).await.unwrap_err();
     assert!(e.message.contains("formats: jpeg, png, webp, bmp, tiff, gif, heic, heif"), "{}", e.message);
@@ -413,6 +441,12 @@ async fn audio_goes_as_base64_wav_or_mp3() {
     assert_eq!((c["type"].clone(), c["role"].clone()), (json!("audio_url"), json!("reference_audio")));
     assert!(c["audio_url"]["url"].as_str().unwrap().starts_with("data:audio/mp3;base64,"));
     assert_eq!(p.settings[0], "reference-to-video: 1 audio clip");
+    // 2.5 flash too, up to 5 clips.
+    let p = prep_with(FLASH, &[], &[user(vec![Part::text("配上舞蹈"), mp3.clone()])], &blobs).await.unwrap();
+    assert_eq!(p.settings[0], "reference-to-video: 1 audio clip");
+    let six: Vec<Part> = std::iter::once(Part::text("x")).chain((0..6).map(|_| mp3.clone())).collect();
+    let e = prep_with(FLASH, &[], &[user(six)], &blobs).await.unwrap_err();
+    assert!(e.message.contains("at most 5 reference audio clips (6 given)"), "{}", e.message);
     // 2.0: only with an image or a video.
     let e = prep_with(S20, &[], &[user(vec![Part::text("x"), mp3.clone()])], &blobs).await.unwrap_err();
     assert!(e.message.contains("reference audio only with a reference image or video"), "{}", e.message);
@@ -474,15 +508,28 @@ async fn the_final_video_of_a_draft() {
                "resolution": "1080p", "watermark": false, "safety_identifier": "u-hash"})
     );
     assert_eq!(p.settings, ["final video of the draft", "resolution 1080p", "no watermark"]);
-    assert_eq!(p.notes, ["ℹ️ the message's text is not sent: the final video reuses the draft's prompt"]);
+    // Ark takes 1080p or 4K (no default): the cheaper one, with the note that names 4K.
+    assert_eq!(
+        p.notes,
+        [
+            "ℹ️ the message's text is not sent: the final video reuses the draft's prompt",
+            "video resolution is 1080p by default, not the highest (4k); add +size=4K"
+        ]
+    );
+    let p = prep_with(S25, &[kv("q", "final"), kv("size", "4K")], &history, &Blobs(vec![])).await.unwrap();
+    assert_eq!(p.body["resolution"], "4k");
+    assert_eq!(p.settings, ["final video of the draft", "resolution 4k", "no watermark"]);
+    assert_eq!(other_notes(&p.notes).len(), p.notes.len(), "asked for: no note");
+    let p = prep_with(S25, &[kv("q", "final"), kv("size", "2K")], &history, &Blobs(vec![])).await.unwrap();
+    assert_eq!((p.body["resolution"].as_str(), other_notes(&p.notes).len()), (Some("1080p"), p.notes.len()));
     // Length and ratio are the draft's.
     let p =
         prep_with(S25, &[kv("q", "final"), kv("ar", "16:9"), kv("sec", "5")], &history, &Blobs(vec![])).await.unwrap();
     assert!(p.body.get("ratio").is_none() && p.body.get("duration").is_none());
     assert!(p.notes.iter().any(|n| n.contains("reuses the draft's aspect ratio and length")), "{:?}", p.notes);
-    // Only 1080p, the same model, a draft, within 14 days.
+    // Only 1080p or 4K, the same model, a draft, within 14 days.
     let e = prep_with(S25, &[kv("q", "final"), kv("size", "1K")], &history, &Blobs(vec![])).await.unwrap_err();
-    assert!(e.message.contains("is 1080p"), "{}", e.message);
+    assert!(e.message.contains("is 1080p (2K) or 4K; size 1K is not available"), "{}", e.message);
     let other = vec![
         Turn::user_text("一只猫"),
         video_answer(DIALECT, "doubao-seedance-2-5-flash-261115", task("cgt-d", "x", now, true)),
@@ -514,16 +561,15 @@ async fn the_final_video_of_a_draft() {
 
 #[tokio::test]
 async fn ids_outside_the_table() {
-    // Models with an end of service (1.0 pro, pro fast), retired ones, 2.5 flash before Ark
-    // publishes its dated id, and newer ids: their price is unknown to the bot, so they are
-    // not supported, with or without options.
+    // Models with an end of service (1.0 pro, pro fast), retired ones, and newer ids: their
+    // price is unknown to the bot, so they are not supported, with or without options.
     for id in [
         "doubao-seedance-1-0-pro-250528",
         "doubao-seedance-1-0-pro-fast-251015",
         "doubao-seedance-1-5-pro-251215",
         "doubao-seedance-1-0-lite-i2v-250428",
         "wan2-1-14b-t2v-250225",
-        "doubao-seedance-2-5-flash-261115",
+        "doubao-seedance-2-5-flash-270101",
         "doubao-seedance-3-0-270101",
     ] {
         assert!(!ark().knows(id), "{id}");
@@ -712,6 +758,9 @@ async fn http_errors_say_what_to_do() {
     assert_eq!(e.retry, Retry::Never);
     let rpm = json!({"error": {"code": "ModelAccountRpmRateLimitExceeded", "message": "x"}});
     assert_eq!(crate::chatstream::http_error(429, Some(7), &rpm.to_string(), video_error).retry, Retry::After(7));
+    // The account's RPM limit for the API (4K Seedance 2.5 allows 15 RPM).
+    let api_rpm = json!({"error": {"code": "APIAccountRpmRateLimitExceeded", "message": "The RPM limit for the API on your account has been exceeded"}});
+    assert_eq!(crate::chatstream::http_error(429, None, &api_rpm.to_string(), video_error).retry, Retry::After(20));
 }
 
 #[test]
@@ -723,6 +772,15 @@ fn cost_follows_resolution_input_and_tier() {
     assert!((cost_cny(s25, 1_000_000, "720p", true, false).unwrap() - 42.0).abs() < 1e-9);
     // 2.0 4K: 3840 × 2160 × 24 × 5 / 1024 = 972,000 tokens × ¥26 / M ≈ ¥25.27.
     assert!((cost_cny(spec(S20).unwrap(), 972_000, "4k", false, false).unwrap() - 25.272).abs() < 1e-9);
+    // 2.5 4K: the same tokens × ¥31 / M ≈ ¥30.13 (Ark's example); with an input video ¥19 / M.
+    assert!((cost_cny(s25, 972_000, "4k", false, false).unwrap() - 30.132).abs() < 1e-9);
+    assert!((cost_cny(s25, 1_000_000, "4K", true, false).unwrap() - 19.0).abs() < 1e-9);
+    // 2.5 flash: ¥46 / ¥28 at 480p and 720p (measured 2026-12-12: a 4 s 480p task of
+    // 38,830 tokens ≈ ¥1.79); no 1080p.
+    let flash = spec(FLASH).unwrap();
+    assert!((cost_cny(flash, 38_830, "480p", false, false).unwrap() - 1.78618).abs() < 1e-9);
+    assert!((cost_cny(flash, 1_000_000, "720p", true, false).unwrap() - 28.0).abs() < 1e-9);
+    assert_eq!(cost_cny(flash, 1, "1080p", false, false), None);
     // A resolution the model has not: unknown.
     assert_eq!(cost_cny(spec(FAST).unwrap(), 1, "1080p", false, false), None);
 }

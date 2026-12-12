@@ -7,16 +7,22 @@
 //! `video-generation-tutorial`, `seedance-2-5`, `seedance-2-0`,
 //! `seedance-portrait-asset-guide`, `seedance-model-activation-usage-and-refund`,
 //! `model-list` §视频生成能力, `model-pricing` §视频生成模型,
-//! `model-deprecation-notice` and `…-announcement-2025`, `error-codes`).
+//! `model-deprecation-notice` and `…-announcement-2025`, `error-codes`); 2.5
+//! flash and 2.5 at 4K from the same pages as of 2026-12-12.
 //!
 //! **Models** ([`MODELS`]): Seedance 2.5 (`doubao-seedance-2-5-260628`, Ark's
-//! first recommendation): 4–30 s, 480p / 720p / 1080p (10-bit HEVC), up to 30
+//! first recommendation): 4–30 s, 480p / 720p / 1080p / 4K (1080p and 4K in
+//! 10-bit HEVC; 4K at 15 RPM and one task at a time), up to 30
 //! reference images, 10 videos and 10 audio clips (audio alone too), draft
-//! mode. Seedance 2.0 (`…-2-0-260128`, also 4K, 10-bit HEVC), 2.0 fast and 2.0
-//! mini (480p / 720p): 4–15 s, up to 9 images, 3 videos and 3 audio clips (audio
-//! only with an image or a video). Models with an end of service (Seedance 1.0
-//! pro and pro fast) and retired ones are not in the table (owner's rule), nor
-//! is Seedance 2.5 flash until Ark publishes its dated id (2026-11-15).
+//! mode. Seedance 2.5 flash (`…-2-5-flash-261115`): 4–30 s, 480p / 720p, up to
+//! 10 images, 5 videos and 5 audio clips (audio alone too), no draft mode
+//! (`draft: true` is a 400, measured 2026-12-12). Seedance 2.0 (`…-2-0-260128`,
+//! also 4K, 10-bit HEVC), 2.0 fast and 2.0 mini (480p / 720p): 4–15 s, up to 9
+//! images, 3 videos and 3 audio clips (audio only with an image or a video).
+//! Models with an end of service (Seedance 1.0 pro and pro fast) and retired
+//! ones are not in the table (owner's rule). Input videos may have up to
+//! 8,847,360 pixels on the 2.5 models (8,295,044 on 2.0), so their own 4K
+//! outputs fit; a 2.5 video URL can be downloaded at most 100 times.
 //! Ark's activation rule (the console's 开通管理; Seedance 2.x needs a ¥200
 //! balance, savings plan or resource pack) is added to its `ModelNotOpen`
 //! error, and a full task queue (`QuotaExceeded` "has exceeded the quota") is
@@ -36,14 +42,16 @@
 //!   account, faces included); Seedance decides from the prompt whether that is
 //!   a new video, an edit or an extension (`omni_reference_task_type: auto`).
 //!   An attached video, or an older or foreign one, is an error.
-//! - `q=draft` (2.5): a 480p draft (`draft: true`); `q=final` on a reply to a
-//!   draft: the final 1080p video from it (`draft_task`), reusing the draft's
-//!   prompt, inputs, length, ratio, seed and audio (the message's text is not
-//!   sent).
+//! - `q=draft` (2.5, not 2.5 flash): a 480p draft (`draft: true`); `q=final`
+//!   on a reply to a draft: the final video from it (`draft_task`), 1080p or
+//!   4K (`size=4K`; Ark takes only these two and has no default), reusing the
+//!   draft's prompt, inputs, length, ratio, seed and audio (the message's text
+//!   is not sent).
 //!
 //! **Defaults** (D79, the owner): Ark's default resolution, 720p, sent
-//! explicitly (the highest: 2.5 1080p, 2.0 4K, fast / mini 720p; the reply
-//! notes it and the option that raises it), audio on (`generate_audio: true`,
+//! explicitly (the highest: 2.5 and 2.0 4K, 2.5 flash, 2.0 fast and mini 720p;
+//! a draft's final 1080p of up to 4K; the reply notes it and the option that
+//! raises it), audio on (`generate_audio: true`,
 //! Ark's default; `audio=off` turns it off), `watermark: false`, Ark's own
 //! length (2.5: `-1`, the model picks) and aspect ratio (`adaptive` on 2.x),
 //! `safety_identifier` = the hashed user. Ark documents no moderation switch.
@@ -163,8 +171,11 @@ pub struct Spec {
 }
 
 /// CNY per 1M tokens, online inference (`model-pricing` §视频生成模型, "按token单价",
-/// 2026-11-13): (output resolution, input without video, input with video).
-const P25: &[(&str, f64, f64)] = &[("480p", 70.0, 42.0), ("720p", 70.0, 42.0), ("1080p", 77.0, 46.0)];
+/// 2026-11-13; 2.5 4K and 2.5 flash 2026-12-12): (output resolution, input
+/// without video, input with video).
+const P25: &[(&str, f64, f64)] =
+    &[("480p", 70.0, 42.0), ("720p", 70.0, 42.0), ("1080p", 77.0, 46.0), ("4k", 31.0, 19.0)];
+const P25_FLASH: &[(&str, f64, f64)] = &[("480p", 46.0, 28.0), ("720p", 46.0, 28.0)];
 const P20: &[(&str, f64, f64)] =
     &[("480p", 46.0, 28.0), ("720p", 46.0, 28.0), ("1080p", 51.0, 31.0), ("4k", 26.0, 16.0)];
 const P20_FAST: &[(&str, f64, f64)] = &[("480p", 37.0, 22.0), ("720p", 37.0, 22.0)];
@@ -188,17 +199,26 @@ const SEEDANCE_20: Spec = Spec {
 
 const REFS_25: Refs = Refs { images: 30, videos: 10, audios: 10, audio_alone: true };
 
-/// Ark's video models (2026-11-13).
+/// Ark's video models (2026-11-13; 2.5 flash and 2.5 at 4K 2026-12-12).
 pub const MODELS: &[Spec] = &[
     Spec {
         id: "doubao-seedance-2-5-260628",
         name: "Seedance 2.5",
         family: Family::V25,
-        resolutions: &["480p", "720p", "1080p"],
+        resolutions: &["480p", "720p", "1080p", "4k"],
         seconds: (4, 30),
         refs: Some(REFS_25),
         draft: true,
         price: P25,
+        ..SEEDANCE_20
+    },
+    Spec {
+        id: "doubao-seedance-2-5-flash-261115",
+        name: "Seedance 2.5 flash",
+        family: Family::V25,
+        seconds: (4, 30),
+        refs: Some(Refs { images: 10, videos: 5, audios: 5, audio_alone: true }),
+        price: P25_FLASH,
         ..SEEDANCE_20
     },
     Spec {
@@ -690,7 +710,9 @@ pub async fn prepare(
     let q = req.quality.as_deref();
     match q {
         Some(q) if !spec.draft => {
-            return Err(err(format!("`{model}` has no mode switch (`q={q}`): draft mode is on Seedance 2.5")));
+            return Err(err(format!(
+                "`{model}` has no mode switch (`q={q}`): draft mode is only on Seedance 2.5 (not 2.5 flash)"
+            )));
         }
         Some(q) if !matches!(q, "draft" | "final") => {
             return Err(err(format!(
@@ -746,8 +768,8 @@ pub async fn prepare(
             }
             if !r.audio_alone && ins.images.is_empty() && ins.videos.is_empty() {
                 return Err(err(format!(
-                    "`{model}` takes reference audio only with a reference image or video (Seedance 2.5 takes audio \
-                     alone)"
+                    "`{model}` takes reference audio only with a reference image or video (Seedance 2.5 and 2.5 \
+                     flash take audio alone)"
                 )));
             }
         }
@@ -788,9 +810,11 @@ pub async fn prepare(
     let mut unused: Vec<String> = Vec::new();
     let mut why_unused = "";
     let resolution = match (mode, req.image_size.as_deref()) {
+        // Ark takes 1080p or 4K for a final (no default): the cheaper one unless asked.
         (Mode::DraftFinal, None | Some("2K")) => "1080p",
+        (Mode::DraftFinal, Some("4K")) => "4k",
         (Mode::DraftFinal, Some(s)) => {
-            return Err(err(format!("the final video of a draft is 1080p (2K); size {s} is not available")));
+            return Err(err(format!("the final video of a draft is 1080p (2K) or 4K; size {s} is not available")));
         }
         (_, Some(s)) if draft => {
             return Err(err(format!("a draft is 480p, which has no size letter: drop size {s}")));
@@ -912,11 +936,7 @@ pub async fn prepare(
     }
     set(&mut body, "resolution", json!(resolution), src(user.image_size.is_some()));
     settings.push(format!("resolution {resolution}"));
-    if let Some(top) = spec
-        .resolutions
-        .last()
-        .filter(|t| user.image_size.is_none() && !draft && mode != Mode::DraftFinal && **t != resolution)
-    {
+    if let Some(top) = spec.resolutions.last().filter(|t| user.image_size.is_none() && !draft && **t != resolution) {
         let option = format!("+size={}", size_for(top));
         notes.extend(request::raise_note(&[Raise::new("video resolution", resolution, *top, option)]));
     }
