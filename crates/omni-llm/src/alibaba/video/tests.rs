@@ -148,20 +148,26 @@ async fn defaults_are_the_largest_resolution_without_watermark() {
     assert!(p.settings.contains(&"no audio".to_string()), "{:?}", p.settings);
     // No switch: an error (HappyHorse always has sound).
     assert!(prep_err("happyhorse-1.1-t2v", &[kv("audio", "off")]).await.contains("(`audio=`)"));
-    // Wan 2.6 flash: a silent video costs half (¥0.15/s at 720P, ¥0.25/s at 1080P).
-    let s = |m: &str| spec(m).unwrap();
-    assert!((cost_cny(s("wan2.6-i2v-flash"), 10.0, Some("720P"), true) - 1.5).abs() < 1e-9);
-    assert!((cost_cny(s("wan2.6-r2v-flash"), 10.0, Some("1080P"), false) - 5.0).abs() < 1e-9);
-    assert!((cost_cny(s("wan3.0-video"), 10.0, Some("1080P"), true) - 12.0).abs() < 1e-9, "same price");
-    // The older protocol: the largest `size`, 16:9.
-    assert_eq!(prep("wan2.6-t2v", &[]).await.unwrap().body["parameters"]["size"], "1920*1080");
-    assert_eq!(prep("wanx2.1-t2v-plus", &[]).await.unwrap().body["parameters"]["size"], "1280*720");
-    let p = prep("wan2.2-t2v-plus", &[]).await.unwrap();
-    assert_eq!(p.settings, ["text-to-video", "size 1920*1080 (1080P 16:9)", "no watermark"], "silent");
-    // The workspace domain is the root too.
+    // Sound on or off costs the same.
+    assert!((cost_cny(spec("wan3.0-video").unwrap(), 10.0, Some("1080P")) - 12.0).abs() < 1e-9);
+    // HappyWan: 1080P (its default and the largest: no note), audio on, no watermark; its own length
+    // (`duration` -1), ratio (adaptive) and task type (auto); no prompt rewriting to switch.
+    let p = prep("happywan", &[]).await.unwrap();
+    assert_eq!((p.dialect, p.url.as_str()), (DIALECT, format!("{ROOT}{SYNTHESIS}").as_str()));
+    assert_eq!(
+        p.body,
+        json!({"model": "happywan", "input": {"prompt": "一只猫"},
+               "parameters": {"resolution": "1080P", "audio": true, "watermark": false}})
+    );
+    assert_eq!(p.settings, ["text-to-video", "resolution 1080P", "with audio", "no watermark"]);
+    assert!(p.warnings.is_empty() && p.notes.is_empty(), "{:?} {:?}", p.warnings, p.notes);
+    let p = prep("happywan-prime", &[kv("audio", "off"), kv("size", "1K"), kv("sec", "45")]).await.unwrap();
+    assert_eq!(p.body["parameters"], json!({"resolution": "720P", "duration": 45, "audio": false, "watermark": false}));
+    // The documented workspace domain is the root too (the shared domain works as well: a live
+    // happywan task on dashscope.aliyuncs.com succeeded, 2026-12-12).
     let a = ali_at("https://ws-1.cn-beijing.maas.aliyuncs.com/compatible-mode/v1");
     let input = CallInput {
-        model: "wan2.7-t2v",
+        model: "happywan",
         options: &[],
         history: &[Turn::user_text("x")],
         session_id: None,
@@ -171,8 +177,22 @@ async fn defaults_are_the_largest_resolution_without_watermark() {
     };
     let p = a.prepare(&input, &[], &Blobs(vec![])).await.unwrap();
     assert_eq!(p.url, format!("https://ws-1.cn-beijing.maas.aliyuncs.com{SYNTHESIS}"));
-    assert!(ali().knows("happyhorse-1.0-video-edit") && ali().knows("wan2.7-r2v-2026-06-12"));
-    assert!(!ali().knows("wan2.1-t2v-plus"));
+    let ids: Vec<&str> = MODELS.iter().map(|m| m.id).collect();
+    assert_eq!(
+        ids,
+        [
+            "happywan",
+            "happywan-prime",
+            "happyhorse-1.1-t2v",
+            "happyhorse-1.1-i2v",
+            "happyhorse-1.1-r2v",
+            "wan3.0-video",
+            "wan3.0-video-prime",
+            "wan2.7-i2v",
+            "wan2.6-i2v"
+        ]
+    );
+    assert!(ids.iter().all(|id| ali().knows(id)));
 }
 
 #[tokio::test]
@@ -187,19 +207,12 @@ async fn options_are_checked_per_model() {
         ["text-to-video", "resolution 720P", "aspect ratio 16:9", "10 s", "with audio", "no watermark"]
     );
     assert_eq!(prep("happyhorse-1.1-t2v", &[kv("ar", "4:5")]).await.unwrap().body["parameters"]["ratio"], "4:5");
-    assert!(prep_err("wan2.7-t2v", &[kv("ar", "4:5")]).await.contains("ratios: 16:9, 9:16, 1:1, 4:3, 3:4"));
+    assert!(prep_err("happywan", &[kv("ar", "4:5")]).await.contains("ratios: 21:9, 16:9, 4:3, 1:1, 3:4, 9:16"));
+    assert_eq!(prep("happywan", &[kv("ar", "21:9")]).await.unwrap().body["parameters"]["ratio"], "21:9");
     assert!(prep_err("happyhorse-1.1-t2v", &[kv("size", "4K")]).await.contains("sizes: 1K (720P), 2K (1080P)"));
-    assert!(prep_err("wanx2.1-t2v-turbo", &[kv("size", "2K")]).await.contains("sizes: 1K (720P)"));
-    // `size` from tier and ratio.
-    assert_eq!(
-        prep("wan2.6-t2v", &[kv("size", "1K"), kv("ar", "4:3")]).await.unwrap().body["parameters"]["size"],
-        "1088*832"
-    );
-    assert!(prep_err("wan2.6-t2v", &[kv("ar", "21:9")]).await.contains("at 1080P; ratios: 16:9, 9:16, 1:1, 4:3, 3:4"));
     // Lengths.
-    assert_eq!(prep("wan2.5-t2v-preview", &[kv("sec", "10")]).await.unwrap().body["parameters"]["duration"], 10);
-    assert!(prep_err("wan2.5-t2v-preview", &[kv("sec", "7")]).await.contains("videos of 5, 10 s"));
-    assert!(prep_err("wan2.2-t2v-plus", &[kv("sec", "5")]).await.contains("5-second videos only"));
+    assert_eq!(prep("happywan", &[kv("sec", "2")]).await.unwrap().body["parameters"]["duration"], 2);
+    assert!(prep_err("happywan", &[kv("sec", "46")]).await.contains("videos of 2–45 s"));
     assert!(prep_err("wan3.0-video", &[kv("sec", "31")]).await.contains("videos of 2–30 s"));
     assert!(prep_err("happyhorse-1.1-t2v", &[kv("sec", "2")]).await.contains("videos of 3–15 s"));
     // What video models do not take.
@@ -208,7 +221,11 @@ async fn options_are_checked_per_model() {
     assert!(prep_err("wan3.0-video", &[kv("tier", "flex")]).await.contains("no service tiers"));
     assert!(prep_err("wan3.0-video", &[kv("e", "none")]).await.contains("cannot turn reasoning off"));
     assert!(prep_err("wan3.0-video", &[flag("s")]).await.contains("has no web search"));
-    assert!(prep_err("wan2.7-t2v", &[flag("u")]).await.contains("wan3.0-video does"));
+    assert!(
+        prep_err("happywan", &[flag("u")])
+            .await
+            .contains("reads no web pages (`+u`) on Alibaba's video API (wan3.0-video does)")
+    );
     assert!(prep_err("wan3.0-video", &[flag("i")]).await.contains("is a video model"));
     assert!(prep_err("wan3.0-video", &[kv("p", "x")]).await.contains("does not apply"));
 }
@@ -259,19 +276,45 @@ async fn images_by_model_family() {
         prep_with("wan3.0-video", &[], &named, &blobs).await.unwrap().settings[0],
         "reference-to-video: 2 images"
     );
-    // The older protocol: `img_url`; first and last frames on the image2video endpoint.
-    let p = prep_with("wan2.6-i2v-flash", &[], &one(), &blobs).await.unwrap();
+    // HappyWan: the same rules, up to 50 reference images.
+    let p = prep_with("happywan", &[], &one(), &blobs).await.unwrap();
+    assert_eq!(p.body["input"]["media"][0]["type"], "first_frame");
+    assert_eq!(p.settings[0], "image-to-video: first frame");
+    let p = prep_with("happywan", &[], &two(), &blobs).await.unwrap();
+    let types: Vec<&str> =
+        p.body["input"]["media"].as_array().unwrap().iter().filter_map(|m| m["type"].as_str()).collect();
+    assert_eq!(types, ["first_frame", "last_frame"]);
+    let p = prep_with("happywan", &[kv("ar", "9:16")], &three, &blobs).await.unwrap();
+    let types: Vec<&str> =
+        p.body["input"]["media"].as_array().unwrap().iter().filter_map(|m| m["type"].as_str()).collect();
+    assert_eq!(types, ["reference_image"; 3]);
+    assert_eq!(p.body["parameters"]["ratio"], "9:16", "references take a ratio");
+    assert!(p.body["parameters"].get("reference_task_type").is_none(), "Alibaba's auto");
+    let many = |n: usize| vec![user([vec![Part::text("x")], vec![a.clone(); n]].concat())];
+    assert!(prep_with("happywan", &[], &many(50), &blobs).await.is_ok());
+    let e = prep_with("happywan", &[], &many(51), &blobs).await.unwrap_err();
+    assert!(e.message.contains("at most 50 reference images (51 given)"), "{}", e.message);
+    let e = prep_with("wan3.0-video", &[], &many(11), &blobs).await.unwrap_err();
+    assert!(e.message.contains("at most 10 reference images"), "{}", e.message);
+    // HappyWan also takes HEIC, HEIF, TIFF and GIF, and images up to 30 MB (the others 20 MB).
+    let (heic, bh) = photo(b"heic", "image/heic", false);
+    let p = prep_with("happywan", &[], &[user(vec![heic.clone()])], &Blobs(vec![bh.clone()])).await.unwrap();
+    assert!(p.body["input"]["media"][0]["url"].as_str().unwrap().starts_with("data:image/heic;base64,"));
+    let e = prep_with("wan3.0-video", &[], &[user(vec![heic])], &Blobs(vec![bh])).await.unwrap_err();
+    assert!(e.message.contains("formats: jpeg, png, webp, bmp"), "{}", e.message);
+    let big = BlobRef { size: 25 * 1024 * 1024, ..BlobRef::for_bytes(PNG, "image/png") };
+    let big_photo = Part::Image { blob: big.clone(), filename: None, generated: false, dims: None, thought: false };
+    let big_blobs = Blobs(vec![(big, PNG.to_vec())]);
+    assert!(prep_with("happywan", &[], &[user(vec![big_photo.clone()])], &big_blobs).await.is_ok());
+    let e = prep_with("wan3.0-video", &[], &[user(vec![big_photo])], &big_blobs).await.unwrap_err();
+    assert!(e.message.contains("at most 20 MB"), "{}", e.message);
+    // The older protocol: `img_url`.
+    let p = prep_with("wan2.6-i2v", &[], &one(), &blobs).await.unwrap();
     assert!(p.body["input"]["img_url"].as_str().unwrap().starts_with("data:image/png;base64,"));
-    assert_eq!(p.body["parameters"], json!({"resolution": "1080P", "audio": true, "watermark": false}));
-    let p = prep_with("wan2.2-kf2v-flash", &[], &two(), &blobs).await.unwrap();
-    assert_eq!(p.url, format!("{ROOT}{IMAGE2VIDEO}"));
-    assert!(p.body["input"]["first_frame_url"].is_string() && p.body["input"]["last_frame_url"].is_string());
-    assert_eq!(p.body["parameters"]["resolution"], "1080P", "the largest, not the API's 720P");
-    // Text-to-video takes no image; Wan 2.6 r2v no base64.
-    let e = prep_with("wan2.7-t2v", &[], &two(), &blobs).await.unwrap_err();
+    assert_eq!(p.body["parameters"], json!({"resolution": "1080P", "watermark": false}));
+    // Text-to-video takes no image.
+    let e = prep_with("happyhorse-1.1-t2v", &[], &two(), &blobs).await.unwrap_err();
     assert!(e.message.contains("is text-to-video"), "{}", e.message);
-    let e = prep_with("wan2.6-r2v", &[], &two(), &blobs).await.unwrap_err();
-    assert!(e.message.contains("references only as URLs"), "{}", e.message);
     // HappyHorse takes no BMP; Wan does.
     let (bmp, bbmp) = photo(b"BMxx", "image/bmp", false);
     let e =
@@ -289,50 +332,43 @@ async fn images_by_model_family() {
 #[tokio::test]
 async fn a_reply_to_an_alibaba_video_passes_its_url() {
     let url = |p: &Prepared, i: usize| p.body["input"]["media"][i]["url"].as_str().unwrap().to_string();
-    // Edits.
-    let p = prep_with("wan2.7-videoedit", &[], &reply_to_video("换成黏土风格", vec![]), &Blobs(vec![])).await.unwrap();
-    assert_eq!(p.body["input"]["media"][0]["type"], "video");
+    let types = |p: &Prepared| -> Vec<String> {
+        p.body["input"]["media"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|m| m["type"].as_str().map(str::to_string))
+            .collect()
+    };
+    // HappyWan: the video is a reference; HappyWan decides from the prompt whether to edit or extend it
+    // (`reference_task_type` auto), so its ratio and length are HappyWan's.
+    let p = prep_with("happywan", &[], &reply_to_video("换成黏土风格", vec![]), &Blobs(vec![])).await.unwrap();
+    assert_eq!(types(&p), ["reference_video"]);
     assert!(url(&p, 0).starts_with("https://dashscope-result-bj.oss-cn-beijing.aliyuncs.com/v.mp4?Expires="));
-    assert_eq!(p.settings[0], "video edit of the previous video");
+    assert_eq!(p.settings[0], "reference-to-video: the previous video");
+    assert!(p.body["input"]["prompt"] == "换成黏土风格" && p.body["parameters"].get("reference_task_type").is_none());
     let (img, bi) = photo(PNG, "image/png", false);
     let p = prep_with(
-        "happyhorse-1.0-video-edit",
-        &[kv("ar", "16:9")],
-        &reply_to_video("换衣服", vec![img.clone()]),
+        "happywan-prime",
+        &[kv("ar", "16:9"), kv("sec", "8")],
+        &reply_to_video("把视频1里的人换成图1", vec![img.clone()]),
         &Blobs(vec![bi.clone()]),
     )
     .await
     .unwrap();
-    let types: Vec<&str> =
-        p.body["input"]["media"].as_array().unwrap().iter().filter_map(|m| m["type"].as_str()).collect();
-    assert_eq!(types, ["video", "reference_image"]);
-    assert_eq!(p.notes, ["ℹ️ aspect ratio 16:9 not sent: an edit keeps the source video's aspect ratio"]);
-    assert!(
-        prep_with("happyhorse-1.0-video-edit", &[kv("sec", "5")], &reply_to_video("x", vec![]), &Blobs(vec![]))
-            .await
-            .unwrap_err()
-            .message
-            .contains("keeps the source video's length")
+    assert_eq!(types(&p), ["reference_video", "reference_image"]);
+    assert!(p.body["parameters"].get("ratio").is_none() && p.body["parameters"].get("duration").is_none());
+    assert_eq!(
+        p.notes,
+        ["ℹ️ aspect ratio 16:9, sec=8 not sent: HappyWan keeps the source's length in an edit and picks the length \
+          of an extension"]
     );
     // Continuing (Wan 2.7 i2v), to a last frame.
     let p = prep_with("wan2.7-i2v", &[], &reply_to_video("继续", vec![img.clone()]), &Blobs(vec![bi.clone()]))
         .await
         .unwrap();
-    let types: Vec<&str> =
-        p.body["input"]["media"].as_array().unwrap().iter().filter_map(|m| m["type"].as_str()).collect();
-    assert_eq!(types, ["first_clip", "last_frame"]);
+    assert_eq!(types(&p), ["first_clip", "last_frame"]);
     assert_eq!(p.settings[0], "continuing the previous video to a last frame");
-    // References (Wan 2.7 r2v: 2–10 s with a video).
-    let p = prep_with("wan2.7-r2v", &[kv("sec", "10")], &reply_to_video("视频1在跳舞", vec![]), &Blobs(vec![]))
-        .await
-        .unwrap();
-    assert_eq!(p.body["input"]["media"][0]["type"], "reference_video");
-    let e =
-        prep_with("wan2.7-r2v", &[kv("sec", "12")], &reply_to_video("x", vec![]), &Blobs(vec![])).await.unwrap_err();
-    assert!(e.message.contains("2–10 s with a reference video"), "{}", e.message);
-    let p =
-        prep_with("wan2.6-r2v-flash", &[], &reply_to_video("character1 跳舞", vec![]), &Blobs(vec![])).await.unwrap();
-    assert_eq!(p.body["input"]["reference_urls"].as_array().unwrap().len(), 1);
     // Wan 3.0: everything a reference; its ratio and length are Wan's.
     let p = prep_with(
         "wan3.0-video",
@@ -342,17 +378,16 @@ async fn a_reply_to_an_alibaba_video_passes_its_url() {
     )
     .await
     .unwrap();
-    let types: Vec<&str> =
-        p.body["input"]["media"].as_array().unwrap().iter().filter_map(|m| m["type"].as_str()).collect();
-    assert_eq!(types, ["reference_video", "reference_image"]);
+    assert_eq!(types(&p), ["reference_video", "reference_image"]);
     assert!(p.body["parameters"].get("ratio").is_none() && p.body["parameters"].get("duration").is_none());
-    assert!(p.notes[0].starts_with("ℹ️ aspect ratio 16:9, sec=8 not sent"), "{:?}", p.notes);
-    // Text-to-video takes no video.
+    assert_eq!(
+        p.notes,
+        ["ℹ️ aspect ratio 16:9, sec=8 not sent: Wan keeps the source's length in an edit and picks the length of an \
+          extension"]
+    );
+    // Text-to-video takes no video: the message names the models that do.
     let e = prep_with("happyhorse-1.1-t2v", &[], &reply_to_video("x", vec![]), &Blobs(vec![])).await.unwrap_err();
-    assert!(e.message.contains("takes no video"), "{}", e.message);
-    // An edit model needs the video.
-    let e = prep("wan2.7-videoedit", &[]).await.unwrap_err();
-    assert!(e.message.contains("edits a video: reply to a video Alibaba made"), "{}", e.message);
+    assert!(e.message.contains("takes no video") && e.message.contains("(happywan, wan3.0-video, wan2.7-i2v)"));
 }
 
 #[tokio::test]
@@ -365,26 +400,64 @@ async fn videos_alibaba_cannot_take() {
         video_answer(DIALECT, "wan3.0-video", task(&gone, "2026-11-13 10:00:00.000")),
         Turn::user_text("x"),
     ];
-    let e = prep_with("wan2.7-videoedit", &[], &history, &Blobs(vec![])).await.unwrap_err();
+    let e = prep_with("happywan", &[], &history, &Blobs(vec![])).await.unwrap_err();
     assert!(e.message.contains("its URL has expired (DashScope keeps generated videos 24 hours)"), "{}", e.message);
     let old = vec![
         Turn::user_text("猫"),
         video_answer(DIALECT, "wan3.0-video", task("https://x/v.mp4", "2026-04-20 17:56:36.658")),
         Turn::user_text("x"),
     ];
-    assert!(prep_with("wan2.7-videoedit", &[], &old, &Blobs(vec![])).await.unwrap_err().message.contains("expired"));
+    assert!(prep_with("happywan", &[], &old, &Blobs(vec![])).await.unwrap_err().message.contains("expired"));
     // Another platform's video.
     let ark = video_answer("ark.videos", "doubao-seedance-2-5-260628", json!({"content": {"video_url": "https://x"}}));
     let history = vec![Turn::user_text("猫"), ark, Turn::user_text("x")];
-    let e = prep_with("wan2.7-videoedit", &[], &history, &Blobs(vec![])).await.unwrap_err();
+    let e = prep_with("happywan", &[], &history, &Blobs(vec![])).await.unwrap_err();
     assert!(e.message.contains("not this one (made by `doubao-seedance-2-5-260628`)"), "{}", e.message);
-    // Attached videos and audio: URLs only.
+    // Attached videos: URLs only (HappyWan too); audio: URLs only but on HappyWan.
     let (mp4, bv) = file("clip.mp4", "video/mp4", VIDEO);
-    let e =
-        prep_with("wan2.7-videoedit", &[], &[user(vec![Part::text("x"), mp4])], &Blobs(vec![bv])).await.unwrap_err();
+    let e = prep_with("happywan", &[], &[user(vec![Part::text("x"), mp4])], &Blobs(vec![bv])).await.unwrap_err();
     assert!(e.message.contains("takes videos only as URLs"), "{}", e.message);
     let (mp3, ba) = file("a.mp3", "audio/mpeg", b"ID3");
     let e = prep_with("wan3.0-video", &[], &[user(vec![Part::text("x"), mp3])], &Blobs(vec![ba])).await.unwrap_err();
+    assert!(e.message.contains("takes audio only as URLs") && e.message.contains("happywan takes WAV or MP3 files"));
+}
+
+/// HappyWan's reference audio: attached WAV or MP3 files as base64 (up to 10, 15 MB each); a voice
+/// note (Ogg/Opus) is an error, never converted.
+#[tokio::test]
+async fn happywan_takes_wav_and_mp3_audio() {
+    let (mp3, b1) = file("song.mp3", "audio/mpeg", b"ID3-mp3");
+    let (wav, b2) = file("line.wav", "audio/x-wav", b"RIFF-wav");
+    let (img, b3) = photo(PNG, "image/png", false);
+    let blobs = Blobs(vec![b1, b2, b3]);
+    let h = vec![user(vec![Part::text("图1的人唱音频1"), img, mp3.clone(), wav])];
+    let p = prep_with("happywan", &[], &h, &blobs).await.unwrap();
+    let media = p.body["input"]["media"].as_array().unwrap();
+    let types: Vec<&str> = media.iter().filter_map(|m| m["type"].as_str()).collect();
+    assert_eq!(types, ["reference_image", "reference_audio", "reference_audio"]);
+    assert_eq!(media[1]["url"], format!("data:audio/mp3;base64,{}", crate::provider::b64(b"ID3-mp3")));
+    assert_eq!(media[2]["url"], format!("data:audio/wav;base64,{}", crate::provider::b64(b"RIFF-wav")));
+    assert_eq!(p.settings[0], "reference-to-video: 1 image + 2 audio clips");
+    // Audio alone makes a reference task; the prompt is optional with media.
+    let p = prep_with("happywan", &[], &[user(vec![mp3.clone()])], &blobs).await.unwrap();
+    assert_eq!(p.body["input"], json!({"media": [{"type": "reference_audio", "url": media[1]["url"]}]}));
+    assert_eq!(p.settings[0], "reference-to-video: 1 audio clip");
+    let e = prep_with("happywan", &[], &[user(vec![mp3.clone(); 11])], &blobs).await.unwrap_err();
+    assert!(e.message.contains("at most 10 reference audio clips (11 given)"), "{}", e.message);
+    // A voice note is Ogg/Opus.
+    let (voice, bv) = file("voice.oga", "audio/ogg", b"OggS");
+    let e = prep_with("happywan", &[], &[user(vec![voice])], &Blobs(vec![bv])).await.unwrap_err();
+    assert_eq!(
+        e.message,
+        "`happywan` takes WAV or MP3 audio on Alibaba Model Studio, not audio/ogg (voice.oga); the bot does not \
+         convert it"
+    );
+    let big = BlobRef { size: 16 * 1024 * 1024, ..BlobRef::for_bytes(b"ID3", "audio/mpeg") };
+    let part = Part::File { blob: big.clone(), filename: Some("long.mp3".into()), generated: false };
+    let e = prep_with("happywan", &[], &[user(vec![part])], &Blobs(vec![(big, b"ID3".to_vec())])).await.unwrap_err();
+    assert!(e.message.contains("audio must be at most 15 MB"), "{}", e.message);
+    // The models without audio input.
+    let e = prep_with("happyhorse-1.1-r2v", &[], &[user(vec![Part::text("x"), mp3])], &blobs).await.unwrap_err();
     assert!(e.message.contains("takes audio only as URLs"), "{}", e.message);
 }
 
@@ -413,6 +486,21 @@ async fn models_the_bot_does_not_serve() {
         "wan2.1-t2v-plus",
         "happyhorse-1.2-t2v",
         "wan2.8-t2v",
+        // Going offline on 2027-03-01 (no new purchases from 2026-12-30), dated snapshots, US only.
+        "happyhorse-1.0-t2v",
+        "happyhorse-1.0-video-edit",
+        "wan2.7-t2v",
+        "wan2.7-r2v",
+        "wan2.7-videoedit",
+        "wan2.7-t2v-2026-06-12",
+        "wan2.7-i2v-2026-04-25",
+        "wan2.6-t2v",
+        "wan2.6-i2v-flash",
+        "wan2.6-r2v-flash",
+        "wan2.5-i2v-preview",
+        "wan2.2-kf2v-flash",
+        "wanx2.1-t2v-plus",
+        "happywan-prime-us",
     ] {
         assert_eq!(
             prep_err(id, &[]).await,
@@ -519,9 +607,9 @@ async fn a_task_is_created_asynchronously_polled_and_downloaded() {
 }
 
 #[tokio::test]
-async fn edits_show_as_video_edit_and_resume_from_the_checkpoint() {
+async fn a_task_resumes_from_the_checkpoint() {
     let (origin, seen) = task_server(created(), vec![succeeded()], "/output/video_url").await;
-    let p = prep_with("wan2.7-videoedit", &[], &reply_to_video("黏土风格", vec![]), &Blobs(vec![])).await.unwrap();
+    let p = prep_with("happywan", &[], &reply_to_video("黏土风格", vec![]), &Blobs(vec![])).await.unwrap();
     let p = Prepared { url: format!("{origin}{SYNTHESIS}"), ..p };
     let resumed = p.with_continuation(&json!({"task_id": "t-1"}));
     assert_eq!((resumed.url.clone(), resumed.body.clone()), (format!("{origin}/api/v1/tasks/t-1"), Value::Null));
@@ -530,7 +618,7 @@ async fn edits_show_as_video_edit_and_resume_from_the_checkpoint() {
     assert_eq!(outcome.upstream_id.as_deref(), Some("t-1"));
     let lines: Vec<String> = seen.lock().unwrap().iter().map(|r| r.line.clone()).collect();
     assert_eq!(lines, ["GET /api/v1/tasks/t-1", "GET /files/video.mp4"], "no new task");
-    assert!(kinds(&evs).contains(&"video_edit SUCCEEDED".to_string()));
+    assert!(kinds(&evs).contains(&"video_generation SUCCEEDED".to_string()));
     assert!(!evs.iter().any(|e| matches!(e, StreamEvent::Checkpoint(_))));
     // Not a video checkpoint: unchanged.
     assert_eq!(continuation_request(&p, &json!({"x": 1})).url, p.url);
@@ -590,20 +678,60 @@ async fn failed_unknown_and_cancelled_tasks() {
 #[test]
 fn cost_by_billed_seconds_and_resolution() {
     let s = |id| spec(id).unwrap();
-    // Wan 3.0 with an input video bills input + output (`duration`).
+    // Wan 3.0 and HappyWan with an input video bill input + output (`duration`) at the output's price.
     let t =
         json!({"usage": {"duration": 15.0, "input_video_duration": 5.0, "output_video_duration": 10.0, "SR": 1080}});
     assert_eq!(billed_seconds(&t["usage"]), Some(15.0));
     assert_eq!(billed_tier(&t, &Value::Null).as_deref(), Some("1080P"));
-    assert!((cost_cny(s("wan3.0-video"), 15.0, Some("1080P"), false) - 18.0).abs() < 1e-9);
-    // Wan 2.2: `video_duration` and the requested resolution.
-    let t = json!({"usage": {"video_duration": 5, "video_count": 1}});
-    let body = json!({"parameters": {"resolution": "480P"}});
-    assert_eq!(billed_tier(&t, &body).as_deref(), Some("480P"));
-    assert!((cost_cny(s("wan2.2-i2v-flash"), 5.0, Some("480P"), false) - 0.5).abs() < 1e-9);
-    // The older `size`.
-    let body = json!({"parameters": {"size": "832*480"}});
-    assert_eq!(billed_tier(&json!({"usage": {"video_duration": 5}}), &body).as_deref(), Some("480P"));
+    assert!((cost_cny(s("wan3.0-video"), 15.0, Some("1080P")) - 18.0).abs() < 1e-9);
+    assert!((task_cny(s("happywan"), &t["usage"], Some("1080P")).unwrap() - 18.0).abs() < 1e-9);
+    // happywan-prime: input video ¥1.08/s, output ¥1.8/s at 1080P.
+    assert!((task_cny(s("happywan-prime"), &t["usage"], Some("1080P")).unwrap() - (5.4 + 18.0)).abs() < 1e-9);
+    // Without the split: all billed seconds at the output's price.
+    let u = json!({"duration": 10.0});
+    assert!((task_cny(s("happywan-prime"), &u, Some("720P")).unwrap() - 9.0).abs() < 1e-9);
+    // The live usage of a 2 s happywan task (2026-12-12): ¥0.6 at 480P.
+    let live = json!({"usage": {"duration": 2, "SR": 480, "video_count": 1, "output_video_duration": 2,
+                                "input_video_duration": 0, "fps": 24, "ratio": "16:9"}});
+    let tier = billed_tier(&live, &Value::Null);
+    assert!((task_cny(s("happywan"), &live["usage"], tier.as_deref()).unwrap() - 0.6).abs() < 1e-9);
+    // No `SR`: the requested resolution.
+    let body = json!({"parameters": {"resolution": "720P"}});
+    assert_eq!(billed_tier(&json!({"usage": {"duration": 5}}), &body).as_deref(), Some("720P"));
     // Unknown resolution: the highest price.
-    assert!((cost_cny(s("happyhorse-1.1-t2v"), 2.0, None, false) - 2.4).abs() < 1e-9);
+    assert!((cost_cny(s("happyhorse-1.1-t2v"), 2.0, None) - 2.4).abs() < 1e-9);
+}
+
+/// wan3.0-video-prime under load: the task runs on `wan3.0-video`, is billed as it
+/// (`usage.served_model`) and reports it as the served model.
+#[tokio::test]
+async fn a_prime_task_served_by_the_standard_model() {
+    let served = |m: &str| {
+        let mut t = succeeded();
+        t["usage"]["served_model"] = json!(m);
+        t
+    };
+    let (origin, _) = task_server(created(), vec![served("wan3.0-video")], "/output/video_url").await;
+    let p = prepared(&origin, "wan3.0-video-prime", &[]).await;
+    let (r, _, evs) = run(&p, &origin).await;
+    assert!(r.is_ok());
+    // 5 s at 720P: ¥0.6/s (the standard model), not ¥0.9/s.
+    let cost = format!("usage {:?}", Some((5.0 * 0.6 / 7.0 * 1e6_f64).round() / 1e6));
+    let k = kinds(&evs);
+    let at = k.iter().position(|e| *e == cost).unwrap_or_else(|| panic!("{k:?}"));
+    assert_eq!(k[at - 1], "model wan3.0-video");
+    let mut acc = crate::Accumulator::new();
+    evs.iter().cloned().for_each(|e| acc.apply(e));
+    assert_eq!(acc.served_model.as_deref(), Some("wan3.0-video"));
+    // Not downgraded: the prime price.
+    let (origin, _) = task_server(created(), vec![served("wan3.0-video-prime")], "/output/video_url").await;
+    let p = prepared(&origin, "wan3.0-video-prime", &[]).await;
+    let (_, _, evs) = run(&p, &origin).await;
+    let cost = format!("usage {:?}", Some((5.0 * 0.9 / 7.0 * 1e6_f64).round() / 1e6));
+    assert!(kinds(&evs).contains(&cost), "{:?}", kinds(&evs));
+    // A served model outside the table: its price is unknown.
+    let (origin, _) = task_server(created(), vec![served("wan3.1-video")], "/output/video_url").await;
+    let p = prepared(&origin, "wan3.0-video-prime", &[]).await;
+    let (_, _, evs) = run(&p, &origin).await;
+    assert!(kinds(&evs).contains(&"usage None".to_string()), "{:?}", kinds(&evs));
 }

@@ -404,7 +404,10 @@ fn served(family: Family, c: &CallMeta, request: &Value, model: &str) -> Served 
     let r = &c.response;
     let mut out = Served::default();
     let (served_model, served_tier) = match family {
-        Family::Responses | Family::Chat | Family::Other => (s(r, &["model"]), s(r, &["service_tier"])),
+        Family::Responses | Family::Chat => (s(r, &["model"]), s(r, &["service_tier"])),
+        // Alibaba's video tasks name the model billed in `usage.served_model`
+        // (Wan 3.0 prime may run on the standard model under load).
+        Family::Other => (s(r, &["usage", "served_model"]).or_else(|| s(r, &["model"])), s(r, &["service_tier"])),
         Family::Messages => (s(r, &["model"]), s(r, &["usage", "service_tier"])),
         Family::Gemini => (
             s(r, &["modelVersion"]),
@@ -659,6 +662,24 @@ mod tests {
         assert!(same_model("gemini-3.7-flash", "models/gemini-3.7-flash"));
         assert!(!same_model("gpt-5.4", "gpt-5.4-pro"));
         assert!(!same_model("gemini-3.7-flash", "gemini-3.8-flash"));
+    }
+
+    /// A Wan 3.0 prime task run (and billed) as the standard model says so in
+    /// `usage.served_model`: the footer shows it; the model asked for is no change.
+    #[test]
+    fn alibaba_video_served_model() {
+        let task = |m: &str| {
+            feed(
+                "alibaba.videos",
+                &[json!({"output": {"task_status": "SUCCEEDED"}, "usage": {"duration": 5, "served_model": m}})],
+                &[],
+            )
+        };
+        assert_eq!(
+            task("wan3.0-video").served(&json!({}), "wan3.0-video-prime").model.as_deref(),
+            Some("wan3.0-video")
+        );
+        assert_eq!(task("wan3.0-video-prime").served(&json!({}), "wan3.0-video-prime").model, None);
     }
 
     #[test]

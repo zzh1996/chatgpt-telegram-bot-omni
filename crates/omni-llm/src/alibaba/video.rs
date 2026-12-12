@@ -1,83 +1,86 @@
 //! Alibaba Model Studio's video models (DashScope, China (Beijing)): a bare
-//! HappyHorse or Wan video id is DashScope's asynchronous video API, `POST
-//! {root}/api/v1/services/aigc/video-generation/video-synthesis` (Wan 2.2 /
-//! 2.1 first and last frames: `…/image2video/video-synthesis`) with
+//! HappyWan, HappyHorse or Wan video id is DashScope's asynchronous video API,
+//! `POST {root}/api/v1/services/aigc/video-generation/video-synthesis` with
 //! `X-DashScope-Async: enable` ("HTTP请求只支持异步"), then `GET
 //! {root}/api/v1/tasks/{task_id}`. No chat model makes videos. Spec:
-//! help.aliyun.com/zh/model-studio as fetched 2026-11-13:
-//! `video-generate-edit-model`, the model pages (`happyhorse-1-1-t2v` …
-//! `wanx2-1-kf2v-plus`: Beijing prices, providers), the API references
+//! help.aliyun.com/zh/model-studio as fetched 2026-11-13 (HappyWan and the
+//! retirements 2026-12-12): `video-generate-edit-model`, the model pages
+//! (`happywan`, `happywan-prime`, `happyhorse-1-1-t2v` …: Beijing prices,
+//! providers), the API references `happywan-video-generation-api-reference`,
 //! `happyhorse-{text,image,reference}-to-video-api-reference`,
-//! `happyhorse-video-edit-api-reference`, `wan3-video-generation-api-reference`
-//! (and its guide), `text-to-video-api-reference`, `image-to-video-general-
-//! api-reference`, `wan-video-to-video-api-reference`, `wan-video-editing-api-
-//! reference`, the 2.1–2.6 `legacy-wan-text-to-video-…`, `legacy-image-to-
-//! video-…`, `legacy-wan-reference-to-video-…`, `legacy-image-to-video-by-
-//! first-and-last-frame-api-reference`, `manage-asynchronous-tasks`,
-//! `error-code`.
+//! `wan3-video-generation-api-reference` (and its guide),
+//! `image-to-video-general-api-reference`, `legacy-image-to-video-…`,
+//! `manage-asynchronous-tasks`, `error-code`, `model-depreciation`. HappyWan's
+//! reference names only the workspace domain (`{WorkspaceId}.cn-beijing.
+//! maas.aliyuncs.com`), but a task on `dashscope.aliyuncs.com` succeeded
+//! (2026-12-12): no domain check.
 //!
 //! **Models** ([`MODELS`]; all first-party, "推理服务供应商为阿里云百炼"):
-//! HappyHorse 1.1 (Alibaba's first recommendation: `-t2v`, `-i2v` first frame,
-//! `-r2v` 1–9 reference images; 480P–1080P, 3–15 s, with audio) and 1.0
-//! (720P / 1080P, and `happyhorse-1.0-video-edit`); `wan3.0-video` and
-//! `-prime` (all-in-one: text, first / first and last frames, references,
-//! edits and extensions of a video, a web page; 480P–1080P, 2–30 s, audio
-//! switch); Wan 2.7 (`-t2v`, `-i2v` first / last frame and continuing a video,
-//! `-r2v` references, `-videoedit`; 720P / 1080P; dated snapshots); Wan 2.6,
-//! 2.5 (preview), 2.2 and 2.1 (`wanx2.1-…`: the `wan2.1-…` ids are only in
-//! Singapore) on the older protocol (`size` / `img_url` / `reference_urls` /
-//! `first_frame_url`). Not served by the bot, each with the reason: VACE, the
+//! `happywan` (Alibaba's first recommendation: "优先推荐使用happywan") and
+//! `happywan-prime` ("任务完成速度更快，能力与标准版对齐"): one model for text,
+//! first / last / first and last frames, references (up to 50 images, 10
+//! videos and 10 audio clips), edits and extensions of a video; 480P–1080P,
+//! 2–45 s, audio switch. HappyHorse 1.1 (`-t2v`, `-i2v` first frame, `-r2v`
+//! 1–9 reference images; 480P–1080P, 3–15 s, with audio); `wan3.0-video` and
+//! `-prime` (all-in-one, and a web page; 480P–1080P, 2–30 s, audio switch);
+//! `wan2.7-i2v` (first / last frame and continuing a video; 720P / 1080P);
+//! `wan2.6-i2v` on the older protocol (`img_url`). Undated ids only. HappyHorse
+//! 1.0, Wan 2.7 t2v / r2v / videoedit, the other Wan 2.6 ids, Wan 2.5, 2.2
+//! and 2.1 go offline on 2027-03-01 (no new purchases from 2026-12-30;
+//! wan2.6-i2v only in US Virginia) and are not offered, nor are the VACE,
 //! character animation, speech-to-video, lip-sync and style models (they need
 //! input videos or audio by URL, and options the bot has not).
 //!
 //! **Modes, from the inputs** (one prompt per task, as in [`super::images`]:
-//! the new message's text and images; a reply to a generated answer uses what
-//! it made, first). Images go as base64 data URLs; DashScope takes videos and
-//! audio only as URLs (public, or uploaded to its temporary storage, which the
-//! bot does not use), so the only video is the one of an Alibaba answer
-//! replied to while its URL lives (24 hours), and audio is an error.
-//! - The model id picks the task where the models are separate (t2v, i2v,
-//!   r2v, edit). Wan 2.7 i2v: one image is the first frame, two the first and
-//!   last frames, a video replied to is continued (`first_clip`, with an image
-//!   as its last frame). Wan 2.6 r2v takes references only as URLs: a video
-//!   replied to, no attached images.
-//! - `wan3.0-video`: text only is text-to-video; one image the first frame,
-//!   two the first and last frames, three or more (or a prompt naming them,
-//!   "图1", "[Image 1]") references; a video replied to makes everything a
-//!   reference (Wan decides from the prompt whether that is an edit, an
-//!   extension or a new video); `+u` sends the message's one URL as a `link`
-//!   (a web page Wan reads).
+//! the new message's text, images and (HappyWan) audio; a reply to a
+//! generated answer uses what it made, first). Images and audio go as base64
+//! data URLs; DashScope takes videos only as URLs (public, or uploaded to its
+//! temporary storage, which the bot does not use), so the only video is the
+//! one of an Alibaba answer replied to while its URL lives (24 hours).
+//! - The model id picks the task where the models are separate (HappyHorse
+//!   t2v, i2v, r2v). Wan 2.7 i2v: one image is the first frame, two the first
+//!   and last frames, a video replied to is continued (`first_clip`, with an
+//!   image as its last frame).
+//! - `happywan` and `wan3.0-video`: text only is text-to-video; one image the
+//!   first frame, two the first and last frames, three or more (or a prompt
+//!   naming them, "图1", "[Image 1]") references; a video replied to (and on
+//!   HappyWan any audio: WAV or MP3 files up to 15 MB, not Ogg/Opus voice
+//!   notes, which the bot does not convert) makes everything a reference, and
+//!   the model decides from the prompt whether that is an edit, an extension
+//!   or a new video (HappyWan's `reference_task_type` stays `auto`); `+u`
+//!   sends the message's one URL to Wan 3.0 as a `link` (a web page Wan
+//!   reads). Wan 3.0 takes audio only by URL: an error.
 //!
 //! **Defaults** (D3, D79, the owner): Alibaba's default resolution, which is
-//! the largest (1080P; Wan 2.1 720P; the older `size` the largest of the
-//! tier, 16:9 unless a ratio is asked), `watermark: false` (HappyHorse's
-//! default adds "Happy Horse"), audio on where it is a switch (`audio: true`,
-//! Alibaba's default on Wan 3.0 and Wan 2.6 flash; `audio=off` makes a silent
-//! video, half the price on Wan 2.6 flash), Alibaba's own length and ratio.
-//! Alibaba's prompt rewriting (`prompt_extend`, default on) stays at its
-//! default, as for the image models; the rewritten prompt it returns
-//! (`actual_prompt`, Wan 2.5 and older) is in the tool call's output.
+//! the largest (1080P), `watermark: false` (HappyHorse's default adds "Happy
+//! Horse"), audio on where it is a switch (`audio: true`, Alibaba's default
+//! on HappyWan and Wan 3.0, the same price; `audio=off` makes a silent video),
+//! Alibaba's own length and ratio (HappyWan: `duration` -1, the model picks;
+//! `ratio` adaptive). Alibaba's prompt rewriting (`prompt_extend`, default
+//! on; HappyWan has none) stays at its default, as for the image models.
 //! Moderation is always on.
 //!
 //! **Options**: `size=1K` `2K` = 720P / 1080P (480P has no size); `ar=`
 //! from the model's ratios (HappyHorse also 4:5, 5:4, 9:21, 21:9); `audio=`
-//! (Wan 3.0, Wan 2.6 flash); `sec=` from
-//! its lengths (2.5: 5 or 10; Wan 2.2, kf2v and wanx2.1 make 5 s only, so
-//! `sec=` is an error, except wanx2.1-i2v-turbo's 3–5); `+u` (wan3.0). Options
-//! a mode cannot use are not sent, with a note (a conversation's options carry
-//! over to replies). Not used (no option): negative prompts, seeds, shot types,
-//! effect templates, the audio setting of edits, Wan 2.7 r2v's first frame and
-//! voices, files and asset ids.
+//! (HappyWan, Wan 3.0); `sec=` from its lengths; `+u` (Wan 3.0). Options a
+//! mode cannot use are not sent, with a note (a conversation's options carry
+//! over to replies). Not used (no option): negative prompts, seeds, shot
+//! types, files and asset ids, HappyWan's `reference_task_type` (Alibaba's
+//! `auto`), its last-frame image (`return_last_frame`) and MOV output.
 //!
 //! **Cost**: CNY per second by resolution (Beijing list prices), for the
 //! seconds DashScope bills (`usage.duration`: input video plus output where a
-//! video goes in; `video_duration` on the older models), at `usage.SR`.
+//! video goes in) at `usage.SR`; happywan-prime's input video seconds have
+//! their own price (`input_video_duration`, `output_video_duration`). A Wan
+//! 3.0 prime task that ran on the standard model under load is billed as that
+//! model (`usage.served_model`, "计费按该字段返回的模型计算"), which is
+//! reported as the served model.
 //!
 //! **Tasks**: the `task_id` is checkpointed when created ([`continuation_request`]
 //! polls it again after a restart or a dropped poll; ids live 24 hours) and
-//! polled every 5 s, its status on a `video_generation` (`video_edit`) tool
-//! call; the MP4 is downloaded (no credentials). `FAILED` (by Alibaba's code,
-//! e.g. `DataInspectionFailed`: never retried), `CANCELED` and `UNKNOWN` (gone)
+//! polled every 5 s, its status on a `video_generation` tool call; the MP4 is
+//! downloaded (no credentials). `FAILED` (by Alibaba's code, e.g.
+//! `DataInspectionFailed`: never retried), `CANCELED` and `UNKNOWN` (gone)
 //! clear the checkpoint first: a retry makes a new task.
 
 use std::time::Duration;
@@ -101,15 +104,21 @@ use crate::{BlobLoader, CallInput, CallOutcome, EventSink, MediaClass, Observer,
 
 pub const DIALECT: &str = "alibaba.videos";
 const SYNTHESIS: &str = "/api/v1/services/aigc/video-generation/video-synthesis";
-const IMAGE2VIDEO: &str = "/api/v1/services/aigc/image2video/video-synthesis";
 const TASKS: &str = "/api/v1/tasks";
 /// Between two polls (Alibaba suggests ~15 s; its poll API allows 20 QPS).
 const POLL_EVERY: Duration = if cfg!(test) { Duration::from_millis(5) } else { Duration::from_secs(5) };
 /// "链接有效期24小时".
 const URL_VALID_SECS: i64 = 24 * 3600;
-/// Images: "不超过20MB" (10 MB on Wan 2.2 / 2.1).
+/// Images: "不超过20MB" (HappyWan: "不超过 30 MB").
 const MAX_IMAGE: u64 = 20 * 1024 * 1024;
-const MAX_IMAGE_OLD: u64 = 10 * 1024 * 1024;
+const MAX_IMAGE_HAPPYWAN: u64 = 30 * 1024 * 1024;
+/// HappyWan's reference audio: "格式：wav、mp3", "单文件大小：不超过 15 MB".
+const MAX_AUDIO: u64 = 15 * 1024 * 1024;
+/// HappyWan's references: "reference_image：参考图像。最多 50 张",
+/// "reference_audio：参考音频。最多 10 段" (Wan 3.0: 10 images).
+const HAPPYWAN_IMAGES: usize = 50;
+const HAPPYWAN_AUDIOS: usize = 10;
+const WAN3_IMAGES: usize = 10;
 
 /// The request protocol of a model.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -120,55 +129,25 @@ pub enum Api {
     HhI2v,
     /// HappyHorse references: `media` with 1–9 `reference_image`.
     HhR2v,
-    /// HappyHorse video edit: `media` with a `video` and 0–5 `reference_image`.
-    HhEdit,
+    /// HappyWan all-in-one `media`, also `reference_audio` as base64.
+    HappyWan,
     /// Wan 3.0 all-in-one `media`.
     Wan3,
-    /// Wan 2.7 text-to-video.
-    Wan27T2v,
     /// Wan 2.7 `media`: first frame, last frame, first clip.
     Wan27I2v,
-    /// Wan 2.7 `media`: reference images and videos.
-    Wan27R2v,
-    /// Wan 2.7 video edit: `media` with a `video` and 0–4 `reference_image`.
-    Wan27Edit,
-    /// Wan 2.6 and older text-to-video: `parameters.size`.
-    LegacyT2v,
-    /// Wan 2.6 and older first frame: `input.img_url`.
+    /// Wan 2.6 first frame: `input.img_url`.
     LegacyI2v,
-    /// Wan 2.6 references: `input.reference_urls` (URLs only), `parameters.size`.
-    LegacyR2v,
-    /// Wan 2.2 / 2.1 first and last frames: `first_frame_url`, `last_frame_url`.
-    Kf2v,
 }
 
 impl Api {
-    fn edits(self) -> bool {
-        matches!(self, Api::HhEdit | Api::Wan27Edit)
-    }
-    /// `parameters.size` instead of `resolution` + `ratio`.
-    fn sized(self) -> bool {
-        matches!(self, Api::LegacyT2v | Api::LegacyR2v)
-    }
     /// Takes `ratio` (else the output follows the input).
     fn ratio(self) -> bool {
-        matches!(self, Api::HhT2v | Api::HhR2v | Api::Wan3 | Api::Wan27T2v | Api::Wan27R2v | Api::Wan27Edit)
-            || self.sized()
+        matches!(self, Api::HhT2v | Api::HhR2v | Api::HappyWan | Api::Wan3)
     }
-    fn old(self) -> bool {
-        matches!(self, Api::LegacyT2v | Api::LegacyI2v | Api::LegacyR2v | Api::Kf2v)
+    /// One model for every task: the inputs pick it, a video replied to is a reference.
+    fn all_in_one(self) -> bool {
+        matches!(self, Api::HappyWan | Api::Wan3)
     }
-}
-
-/// The lengths a model makes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Seconds {
-    Range(u32, u32),
-    Set(&'static [u32]),
-    /// Always this long.
-    Fixed(u32),
-    /// The input video's length.
-    Input,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -177,216 +156,96 @@ pub struct Spec {
     pub api: Api,
     /// Resolution tiers, lowest first (the last is the default).
     pub resolutions: &'static [&'static str],
-    /// `ratio` values (for `size` models: the ratios of the largest tier).
+    /// `ratio` values.
     pub ratios: &'static [&'static str],
-    pub seconds: Seconds,
+    /// Lengths (`duration`), shortest and longest, in seconds.
+    pub seconds: (u32, u32),
     /// The output has sound.
     pub audio: bool,
     /// `parameters.audio` (Alibaba's default `true`; `audio=off` sends `false`).
     pub audio_switch: bool,
-    /// CNY per second by resolution tier.
+    /// CNY per second by resolution tier (input video seconds too, unless
+    /// `input_price` has its own).
     pub price: &'static [(&'static str, f64)],
-    /// CNY per second of a silent video (`audio: false`), where it differs.
-    pub silent_price: &'static [(&'static str, f64)],
+    /// CNY per second of input video by the output's resolution tier, where
+    /// it differs from the output's.
+    pub input_price: &'static [(&'static str, f64)],
 }
 
 const HH_RATIOS: &[&str] = &["16:9", "9:16", "1:1", "4:3", "3:4", "4:5", "5:4", "9:21", "21:9"];
+/// Wan 3.0's and HappyWan's (whose default is `adaptive`).
 const WAN3_RATIOS: &[&str] = &["21:9", "16:9", "4:3", "1:1", "3:4", "9:16"];
-const WAN_RATIOS: &[&str] = &["16:9", "9:16", "1:1", "4:3", "3:4"];
 const R3: &[&str] = &["480P", "720P", "1080P"];
-const R2: &[&str] = &["720P", "1080P"];
-
-/// `size` of the older protocol, by tier and ratio.
-const SIZES: &[(&str, &str, &str)] = &[
-    ("480P", "16:9", "832*480"),
-    ("480P", "9:16", "480*832"),
-    ("480P", "1:1", "624*624"),
-    ("720P", "16:9", "1280*720"),
-    ("720P", "9:16", "720*1280"),
-    ("720P", "1:1", "960*960"),
-    ("720P", "4:3", "1088*832"),
-    ("720P", "3:4", "832*1088"),
-    ("1080P", "16:9", "1920*1080"),
-    ("1080P", "9:16", "1080*1920"),
-    ("1080P", "1:1", "1440*1440"),
-    ("1080P", "4:3", "1632*1248"),
-    ("1080P", "3:4", "1248*1632"),
-];
 
 /// CNY per second by resolution, China (Beijing) list prices of the model
-/// pages ("模型价格", "原价", 2026-11-13; Wan 2.6 flash: with audio, as sent).
-const HH11_PRICE: &[(&str, f64)] = &[("480P", 0.45), ("720P", 0.9), ("1080P", 1.2)];
-const HH10_PRICE: &[(&str, f64)] = &[("720P", 0.9), ("1080P", 1.6)];
-const WAN27_PRICE: &[(&str, f64)] = &[("720P", 0.6), ("1080P", 1.0)];
-const WAN26_FLASH_PRICE: &[(&str, f64)] = &[("720P", 0.3), ("1080P", 0.5)];
-const WAN26_FLASH_SILENT: &[(&str, f64)] = &[("720P", 0.15), ("1080P", 0.25)];
-const WAN25_PRICE: &[(&str, f64)] = &[("480P", 0.3), ("720P", 0.6), ("1080P", 1.0)];
-const WAN22_PLUS_PRICE: &[(&str, f64)] = &[("480P", 0.14), ("1080P", 0.7)];
-const WAN22_FLASH_PRICE: &[(&str, f64)] = &[("480P", 0.1), ("720P", 0.2), ("1080P", 0.48)];
-
+/// pages ("模型价格", "原价", 2026-11-13; HappyWan 2026-12-12: "输入视频和输出视频
+/// 均按视频秒数计费，输入单价和输出单价根据输出视频的分辨率确定").
+const HAPPYWAN: Spec = Spec {
+    id: "happywan",
+    api: Api::HappyWan,
+    resolutions: R3,
+    ratios: WAN3_RATIOS,
+    seconds: (2, 45),
+    audio: true,
+    // "开关声音价格相同".
+    audio_switch: true,
+    price: &[("480P", 0.3), ("720P", 0.6), ("1080P", 1.2)],
+    input_price: &[],
+};
 const HH11: Spec = Spec {
     id: "",
     api: Api::HhT2v,
     resolutions: R3,
     ratios: HH_RATIOS,
-    seconds: Seconds::Range(3, 15),
+    seconds: (3, 15),
     audio: true,
     audio_switch: false,
-    price: HH11_PRICE,
-    silent_price: &[],
+    price: &[("480P", 0.45), ("720P", 0.9), ("1080P", 1.2)],
+    input_price: &[],
 };
-const HH10: Spec = Spec { resolutions: R2, price: HH10_PRICE, ..HH11 };
-const WAN27: Spec = Spec {
-    id: "",
-    api: Api::Wan27T2v,
-    resolutions: R2,
-    ratios: WAN_RATIOS,
-    seconds: Seconds::Range(2, 15),
+const WAN3: Spec = Spec {
+    id: "wan3.0-video",
+    api: Api::Wan3,
+    resolutions: R3,
+    ratios: WAN3_RATIOS,
+    seconds: (2, 30),
+    audio: true,
+    // "开关声音价格相同".
+    audio_switch: true,
+    price: &[("480P", 0.3), ("720P", 0.6), ("1080P", 1.2)],
+    input_price: &[],
+};
+const WAN27_I2V: Spec = Spec {
+    id: "wan2.7-i2v",
+    api: Api::Wan27I2v,
+    resolutions: &["720P", "1080P"],
+    ratios: &[],
+    seconds: (2, 15),
     audio: true,
     audio_switch: false,
-    price: WAN27_PRICE,
-    silent_price: &[],
-};
-const WAN26_T2V: Spec = Spec { api: Api::LegacyT2v, ..WAN27 };
-const WAN26_I2V: Spec = Spec { api: Api::LegacyI2v, ratios: &[], ..WAN27 };
-const WAN26_R2V: Spec = Spec { api: Api::LegacyR2v, seconds: Seconds::Range(2, 10), ..WAN27 };
-const SILENT_5S: Spec = Spec {
-    id: "",
-    api: Api::LegacyT2v,
-    resolutions: &["480P", "1080P"],
-    ratios: WAN_RATIOS,
-    seconds: Seconds::Fixed(5),
-    audio: false,
-    audio_switch: false,
-    price: WAN22_PLUS_PRICE,
-    silent_price: &[],
+    price: &[("720P", 0.6), ("1080P", 1.0)],
+    input_price: &[],
 };
 
-/// Alibaba's first-party video models in Beijing (2026-11-13).
+/// Alibaba's first-party video models in Beijing (2026-11-13; HappyWan and
+/// the retirements 2026-12-12).
 pub const MODELS: &[Spec] = &[
+    HAPPYWAN,
+    Spec {
+        id: "happywan-prime",
+        price: &[("480P", 0.45), ("720P", 0.9), ("1080P", 1.8)],
+        input_price: &[("480P", 0.27), ("720P", 0.54), ("1080P", 1.08)],
+        ..HAPPYWAN
+    },
     Spec { id: "happyhorse-1.1-t2v", ..HH11 },
     Spec { id: "happyhorse-1.1-i2v", api: Api::HhI2v, ratios: &[], ..HH11 },
     Spec { id: "happyhorse-1.1-r2v", api: Api::HhR2v, ..HH11 },
-    Spec { id: "happyhorse-1.0-t2v", ..HH10 },
-    Spec { id: "happyhorse-1.0-i2v", api: Api::HhI2v, ratios: &[], ..HH10 },
-    Spec { id: "happyhorse-1.0-r2v", api: Api::HhR2v, ..HH10 },
-    Spec { id: "happyhorse-1.0-video-edit", api: Api::HhEdit, ratios: &[], seconds: Seconds::Input, ..HH10 },
-    Spec {
-        id: "wan3.0-video",
-        api: Api::Wan3,
-        resolutions: R3,
-        ratios: WAN3_RATIOS,
-        seconds: Seconds::Range(2, 30),
-        audio: true,
-        audio_switch: true,
-        price: &[("480P", 0.3), ("720P", 0.6), ("1080P", 1.2)],
-        // "开关声音价格相同".
-        silent_price: &[],
-    },
-    Spec {
-        id: "wan3.0-video-prime",
-        api: Api::Wan3,
-        resolutions: R3,
-        ratios: WAN3_RATIOS,
-        seconds: Seconds::Range(2, 30),
-        audio: true,
-        audio_switch: true,
-        price: &[("480P", 0.45), ("720P", 0.9), ("1080P", 1.8)],
-        silent_price: &[],
-    },
-    Spec { id: "wan2.7-t2v", ..WAN27 },
-    Spec { id: "wan2.7-t2v-2026-06-12", ..WAN27 },
-    Spec { id: "wan2.7-t2v-2026-04-25", ..WAN27 },
-    Spec { id: "wan2.7-i2v", api: Api::Wan27I2v, ratios: &[], ..WAN27 },
-    Spec { id: "wan2.7-i2v-2026-04-25", api: Api::Wan27I2v, ratios: &[], ..WAN27 },
-    Spec { id: "wan2.7-r2v", api: Api::Wan27R2v, ..WAN27 },
-    Spec { id: "wan2.7-r2v-2026-06-12", api: Api::Wan27R2v, ..WAN27 },
-    // "此参数仅在需要截断视频时才需配置": 2–10 s cuts the source.
-    Spec { id: "wan2.7-videoedit", api: Api::Wan27Edit, seconds: Seconds::Range(2, 10), ..WAN27 },
-    Spec { id: "wan2.6-t2v", ..WAN26_T2V },
-    Spec { id: "wan2.6-i2v", ..WAN26_I2V },
-    Spec {
-        id: "wan2.6-i2v-flash",
-        audio_switch: true,
-        price: WAN26_FLASH_PRICE,
-        silent_price: WAN26_FLASH_SILENT,
-        ..WAN26_I2V
-    },
-    Spec { id: "wan2.6-r2v", ..WAN26_R2V },
-    Spec {
-        id: "wan2.6-r2v-flash",
-        audio_switch: true,
-        price: WAN26_FLASH_PRICE,
-        silent_price: WAN26_FLASH_SILENT,
-        ..WAN26_R2V
-    },
-    Spec {
-        id: "wan2.5-t2v-preview",
-        api: Api::LegacyT2v,
-        resolutions: R3,
-        seconds: Seconds::Set(&[5, 10]),
-        price: WAN25_PRICE,
-        ..WAN27
-    },
-    Spec {
-        id: "wan2.5-i2v-preview",
-        api: Api::LegacyI2v,
-        resolutions: R3,
-        ratios: &[],
-        seconds: Seconds::Set(&[5, 10]),
-        price: WAN25_PRICE,
-        ..WAN27
-    },
-    Spec { id: "wan2.2-t2v-plus", ..SILENT_5S },
-    Spec { id: "wan2.2-i2v-plus", api: Api::LegacyI2v, ratios: &[], ..SILENT_5S },
-    Spec {
-        id: "wan2.2-i2v-flash",
-        api: Api::LegacyI2v,
-        resolutions: R3,
-        ratios: &[],
-        price: WAN22_FLASH_PRICE,
-        ..SILENT_5S
-    },
-    Spec {
-        id: "wan2.2-kf2v-flash",
-        api: Api::Kf2v,
-        resolutions: R3,
-        ratios: &[],
-        price: WAN22_FLASH_PRICE,
-        ..SILENT_5S
-    },
-    Spec { id: "wanx2.1-t2v-plus", resolutions: &["720P"], price: &[("720P", 0.7)], ..SILENT_5S },
-    Spec {
-        id: "wanx2.1-t2v-turbo",
-        resolutions: &["480P", "720P"],
-        price: &[("480P", 0.24), ("720P", 0.24)],
-        ..SILENT_5S
-    },
-    Spec {
-        id: "wanx2.1-i2v-plus",
-        api: Api::LegacyI2v,
-        resolutions: &["720P"],
-        ratios: &[],
-        price: &[("720P", 0.7)],
-        ..SILENT_5S
-    },
-    Spec {
-        id: "wanx2.1-i2v-turbo",
-        api: Api::LegacyI2v,
-        resolutions: &["480P", "720P"],
-        ratios: &[],
-        seconds: Seconds::Set(&[3, 4, 5]),
-        price: &[("480P", 0.24), ("720P", 0.24)],
-        ..SILENT_5S
-    },
-    Spec {
-        id: "wanx2.1-kf2v-plus",
-        api: Api::Kf2v,
-        resolutions: &["720P"],
-        ratios: &[],
-        price: &[("720P", 0.7)],
-        ..SILENT_5S
-    },
+    WAN3,
+    // Under load a task may run on (and be billed as) `wan3.0-video` (`usage.served_model`).
+    Spec { id: "wan3.0-video-prime", price: &[("480P", 0.45), ("720P", 0.9), ("1080P", 1.8)], ..WAN3 },
+    WAN27_I2V,
+    // Retires on 2027-03-01 only in US Virginia's US deployment.
+    Spec { id: "wan2.6-i2v", api: Api::LegacyI2v, ..WAN27_I2V },
 ];
 
 pub fn spec(model: &str) -> Option<&'static Spec> {
@@ -395,38 +254,31 @@ pub fn spec(model: &str) -> Option<&'static Spec> {
 
 /// The protocol of a video id outside the table, by its family's naming.
 fn api_by_name(model: &str) -> Option<Api> {
+    if model.starts_with("happywan") {
+        return Some(Api::HappyWan);
+    }
     if let Some(rest) = model.strip_prefix("happyhorse-") {
-        return Some(if rest.ends_with("-video-edit") {
-            Api::HhEdit
-        } else if rest.ends_with("-i2v") {
-            Api::HhI2v
+        return if rest.ends_with("-i2v") {
+            Some(Api::HhI2v)
         } else if rest.ends_with("-r2v") {
-            Api::HhR2v
+            Some(Api::HhR2v)
+        } else if rest.ends_with("-t2v") {
+            Some(Api::HhT2v)
         } else {
-            Api::HhT2v
-        });
+            None
+        };
     }
     if model.starts_with("wan3") && model.contains("-video") {
         return Some(Api::Wan3);
     }
-    let rest = model.strip_prefix("wan2.7-")?;
-    Some(if rest.starts_with("t2v") {
-        Api::Wan27T2v
-    } else if rest.starts_with("i2v") {
-        Api::Wan27I2v
-    } else if rest.starts_with("r2v") {
-        Api::Wan27R2v
-    } else if rest.starts_with("videoedit") {
-        Api::Wan27Edit
-    } else {
-        return None;
-    })
+    model.strip_prefix("wan2.7-").filter(|rest| rest.starts_with("i2v")).map(|_| Api::Wan27I2v)
 }
 
 /// Whether `model` is a video model of this API (the table, or the families).
 pub fn is_video_model(model: &str) -> bool {
     spec(model).is_some()
         || model.starts_with("happyhorse")
+        || model.starts_with("happywan")
         || (model.starts_with("wan")
             && ["-t2v", "-i2v", "-r2v", "-kf2v", "-video", "-vace", "-animate", "-s2v"]
                 .iter()
@@ -438,13 +290,8 @@ pub fn is_video_model(model: &str) -> bool {
 pub fn card(s: &'static Spec) -> crate::card::ModelCard {
     use crate::card::{self, LIMITS, OUTPUT, PRICE};
     let mut c = card::ModelCard::default();
-    let length = match s.seconds {
-        Seconds::Range(a, b) => format!("{a} to {b} seconds"),
-        Seconds::Set(v) => format!("{} seconds", v.iter().map(u32::to_string).collect::<Vec<_>>().join(", ")),
-        Seconds::Fixed(n) => format!("always {n} seconds"),
-        Seconds::Input => "the input video's".to_string(),
-    };
-    c.row(LIMITS, "length", length);
+    let (shortest, longest) = s.seconds;
+    c.row(LIMITS, "length", format!("{shortest} to {longest} seconds"));
     c.caps(&Caps(Some(s)));
     c.row(OUTPUT, "resolutions", format!("{} (the last is the default)", s.resolutions.join(", ")));
     if !s.ratios.is_empty() {
@@ -459,8 +306,8 @@ pub fn card(s: &'static Spec) -> crate::card::ModelCard {
     for (r, cny) in s.price {
         c.row(PRICE, r.to_string(), format!("{} per second", card::cny(*cny)));
     }
-    for (r, cny) in s.silent_price {
-        c.row(PRICE, format!("{r} silent"), format!("{} per second", card::cny(*cny)));
+    for (r, cny) in s.input_price {
+        c.row(PRICE, format!("{r} input video"), format!("{} per second", card::cny(*cny)));
     }
     c
 }
@@ -529,20 +376,31 @@ struct Inputs {
     video: Option<String>,
     /// Why the video of the answer replied to cannot be passed.
     video_problem: Option<String>,
+    /// Data URLs of attached audio (HappyWan's references).
+    audios: Vec<String>,
     notes: Vec<String>,
 }
 
-/// Image types DashScope's video models take (HappyHorse: no BMP).
+/// Image types DashScope's video models take: JPEG, PNG, WEBP, BMP (HappyHorse:
+/// no BMP; HappyWan also HEIC, HEIF, TIFF and GIF).
 fn image_type(mime: &str, api: Option<Api>) -> Option<&'static str> {
     let t = match media::base_mime(mime).as_str() {
         "image/jpeg" | "image/jpg" => "image/jpeg",
         "image/png" => "image/png",
         "image/webp" => "image/webp",
         "image/bmp" | "image/x-ms-bmp" => "image/bmp",
+        "image/heic" => "image/heic",
+        "image/heif" => "image/heif",
+        "image/tiff" => "image/tiff",
+        "image/gif" => "image/gif",
         _ => return None,
     };
-    let happyhorse = matches!(api, Some(Api::HhI2v | Api::HhR2v | Api::HhEdit));
-    (!(happyhorse && t == "image/bmp")).then_some(t)
+    let ok = match t {
+        "image/bmp" => !matches!(api, Some(Api::HhI2v | Api::HhR2v)),
+        "image/heic" | "image/heif" | "image/tiff" | "image/gif" => api == Some(Api::HappyWan),
+        _ => true,
+    };
+    ok.then_some(t)
 }
 
 async fn image_url(
@@ -552,14 +410,14 @@ async fn image_url(
     blobs: &dyn BlobLoader,
 ) -> Result<String, LlmError> {
     let Some(t) = image_type(&blob.mime, api) else {
-        let bmp = if matches!(api, Some(Api::HhI2v | Api::HhR2v | Api::HhEdit)) { "" } else { ", bmp" };
-        return Err(err(format!("`{model}` does not take {} images; formats: jpeg, png, webp{bmp}", blob.mime)));
+        let formats = match api {
+            Some(Api::HhI2v | Api::HhR2v) => "jpeg, png, webp",
+            Some(Api::HappyWan) => "jpeg, png, webp, bmp, heic, heif, tiff, gif",
+            _ => "jpeg, png, webp, bmp",
+        };
+        return Err(err(format!("`{model}` does not take {} images; formats: {formats}", blob.mime)));
     };
-    let max = if api.is_some_and(Api::old) && !model.starts_with("wan2.6") && !model.starts_with("wan2.5") {
-        MAX_IMAGE_OLD
-    } else {
-        MAX_IMAGE
-    };
+    let max = if api == Some(Api::HappyWan) { MAX_IMAGE_HAPPYWAN } else { MAX_IMAGE };
     if blob.size > max {
         return Err(err(format!(
             "an image is too large for `{model}` ({} bytes; at most {} MB)",
@@ -569,6 +427,45 @@ async fn image_url(
     }
     let bytes = crate::provider::load(blobs, blob).await?;
     Ok(crate::provider::data_url(t, &bytes))
+}
+
+/// Audio HappyWan takes as a reference ("格式：wav、mp3"): `wav` or `mp3`, by
+/// type or file name (a voice note is Ogg/Opus: none).
+fn audio_type(mime: &str, filename: Option<&str>) -> Option<&'static str> {
+    let ext = filename.and_then(|f| f.rsplit_once('.')).map(|(_, e)| e.to_ascii_lowercase());
+    match media::base_mime(mime).as_str() {
+        "audio/wav" | "audio/x-wav" | "audio/wave" | "audio/vnd.wave" => Some("wav"),
+        "audio/mpeg" | "audio/mp3" | "audio/mpeg3" | "audio/x-mpeg-3" => Some("mp3"),
+        _ => match ext.as_deref() {
+            Some("wav") => Some("wav"),
+            Some("mp3") => Some("mp3"),
+            _ => None,
+        },
+    }
+}
+
+/// An attached audio file as HappyWan's `reference_audio` (base64: "data:audio/mp3;base64,…").
+async fn audio_url(
+    blob: &omni_core::BlobRef,
+    filename: Option<&str>,
+    model: &str,
+    blobs: &dyn BlobLoader,
+) -> Result<String, LlmError> {
+    let name = filename.unwrap_or(&blob.mime);
+    let Some(t) = audio_type(&blob.mime, filename) else {
+        return Err(err(format!(
+            "`{model}` takes WAV or MP3 audio on Alibaba Model Studio, not {} ({name}); the bot does not convert it",
+            blob.mime
+        )));
+    };
+    if blob.size > MAX_AUDIO {
+        return Err(err(format!(
+            "{name} is too large for `{model}` ({} bytes; audio must be at most 15 MB)",
+            blob.size
+        )));
+    }
+    let bytes = crate::provider::load(blobs, blob).await?;
+    Ok(crate::provider::data_url(&format!("audio/{t}"), &bytes))
 }
 
 /// Days since 1970-01-01 of a calendar date.
@@ -685,20 +582,19 @@ async fn inputs(
                 let name = filename.clone().unwrap_or_else(|| blob.mime.clone());
                 match classify_mime(&blob.mime, filename.as_deref()) {
                     MediaClass::Image => ins.images.push(image_url(blob, api, model, blobs).await?),
-                    MediaClass::Video | MediaClass::Audio => {
+                    MediaClass::Audio if api == Some(Api::HappyWan) => {
+                        ins.audios.push(audio_url(blob, filename.as_deref(), model, blobs).await?);
+                    }
+                    MediaClass::Video => {
                         return Err(err(format!(
-                            "`{model}` takes {} only as URLs (public, or DashScope's temporary storage), and the bot \
-                             uploads nothing ({name}){}",
-                            if classify_mime(&blob.mime, filename.as_deref()) == MediaClass::Video {
-                                "videos"
-                            } else {
-                                "audio"
-                            },
-                            if classify_mime(&blob.mime, filename.as_deref()) == MediaClass::Video {
-                                ": reply to a video Alibaba made in the last 24 hours to use it"
-                            } else {
-                                ""
-                            }
+                            "`{model}` takes videos only as URLs (public, or DashScope's temporary storage), and the \
+                             bot uploads nothing ({name}): reply to a video Alibaba made in the last 24 hours to use it"
+                        )));
+                    }
+                    MediaClass::Audio => {
+                        return Err(err(format!(
+                            "`{model}` takes audio only as URLs (public, or DashScope's temporary storage), and the \
+                             bot uploads nothing ({name}); happywan takes WAV or MP3 files"
                         )));
                     }
                     _ => {
@@ -740,12 +636,10 @@ enum Mode {
     Text,
     FirstFrame,
     FirstLast,
-    /// Images (and a video, a web page) as references.
+    /// Images (and a video, audio, a web page) as references.
     References,
     /// Continuing the video replied to (Wan 2.7 `first_clip`, an image as its last frame).
     Continue,
-    /// Editing the video replied to (with reference images).
-    Edit,
 }
 
 fn mode_for(api: Api, ins: &Inputs, link: bool, model: &str) -> Result<Mode, LlmError> {
@@ -754,15 +648,15 @@ fn mode_for(api: Api, ins: &Inputs, link: bool, model: &str) -> Result<Mode, Llm
     let no_video = |m: Mode| {
         if video {
             Err(err(format!(
-                "`{model}` takes no video: reply to the video with a model that edits or continues videos \
-                 (happyhorse-1.0-video-edit, wan2.7-videoedit, wan2.7-i2v, wan2.7-r2v, wan3.0-video)"
+                "`{model}` takes no video: reply to the video with a model that edits, extends or continues videos \
+                 (happywan, wan3.0-video, wan2.7-i2v)"
             )))
         } else {
             Ok(m)
         }
     };
     match api {
-        Api::HhT2v | Api::Wan27T2v | Api::LegacyT2v => {
+        Api::HhT2v => {
             if n > 0 {
                 return Err(err(format!(
                     "`{model}` is text-to-video: it takes no images (its image-to-video and reference models do)"
@@ -775,37 +669,11 @@ fn mode_for(api: Api, ins: &Inputs, link: bool, model: &str) -> Result<Mode, Llm
             1 => no_video(Mode::FirstFrame),
             _ => Err(err(format!("`{model}` takes one image (the first frame), not {n}"))),
         },
-        Api::Kf2v => match n {
-            0 => Err(err(format!("`{model}` needs a first frame image (and optionally a last frame)"))),
-            1 => no_video(Mode::FirstFrame),
-            2 => no_video(Mode::FirstLast),
-            _ => Err(err(format!("`{model}` takes a first and a last frame, not {n} images"))),
-        },
         Api::HhR2v => match n {
             0 => Err(err(format!("`{model}` needs 1–9 reference images"))),
             1..=9 => no_video(Mode::References),
             _ => Err(err(format!("`{model}` takes at most 9 reference images ({n} given)"))),
         },
-        Api::LegacyR2v => {
-            if n > 0 {
-                return Err(err(format!(
-                    "`{model}` takes references only as URLs, not base64 images, and the bot uploads nothing: reply \
-                     to a video Alibaba made (wan2.7-r2v takes images)"
-                )));
-            }
-            if !video {
-                return Err(err(format!("`{model}` needs a reference: reply to a video Alibaba made")));
-            }
-            Ok(Mode::References)
-        }
-        Api::Wan27R2v => {
-            let total = n + usize::from(video);
-            match total {
-                0 => Err(err(format!("`{model}` needs 1–5 references (images, or a video replied to)"))),
-                1..=5 => Ok(Mode::References),
-                _ => Err(err(format!("`{model}` takes at most 5 references ({total} given)"))),
-            }
-        }
         Api::Wan27I2v => match (video, n) {
             (true, 0 | 1) => Ok(Mode::Continue),
             (true, _) => Err(err(format!("`{model}` continues a video with at most one image (its last frame)"))),
@@ -814,31 +682,25 @@ fn mode_for(api: Api, ins: &Inputs, link: bool, model: &str) -> Result<Mode, Llm
             (false, 2) => Ok(Mode::FirstLast),
             (false, _) => Err(err(format!("`{model}` takes a first and a last frame, not {n} images"))),
         },
-        Api::HhEdit | Api::Wan27Edit => {
-            let max = if api == Api::HhEdit { 5 } else { 4 };
-            if !video {
-                return Err(err(format!(
-                    "`{model}` edits a video: reply to a video Alibaba made in the last 24 hours"
-                )));
-            }
-            if n > max {
-                return Err(err(format!("`{model}` takes at most {max} reference images ({n} given)")));
-            }
-            Ok(Mode::Edit)
-        }
-        Api::Wan3 => {
-            if video || link || n >= 3 || (n > 0 && names_images(&ins.prompt)) {
-                if n > 10 {
-                    return Err(err(format!("`{model}` takes at most 10 reference images ({n} given)")));
-                }
-                Ok(Mode::References)
-            } else {
-                Ok(match n {
+        Api::HappyWan | Api::Wan3 => {
+            let audios = ins.audios.len();
+            if !(video || link || audios > 0 || n >= 3 || (n > 0 && names_images(&ins.prompt))) {
+                return Ok(match n {
                     0 => Mode::Text,
                     1 => Mode::FirstFrame,
                     _ => Mode::FirstLast,
-                })
+                });
             }
+            let max = if api == Api::HappyWan { HAPPYWAN_IMAGES } else { WAN3_IMAGES };
+            if n > max {
+                return Err(err(format!("`{model}` takes at most {max} reference images ({n} given)")));
+            }
+            if audios > HAPPYWAN_AUDIOS {
+                return Err(err(format!(
+                    "`{model}` takes at most {HAPPYWAN_AUDIOS} reference audio clips ({audios} given)"
+                )));
+            }
+            Ok(Mode::References)
         }
     }
 }
@@ -859,6 +721,10 @@ fn describe(mode: Mode, ins: &Inputs, link: bool) -> String {
             if n > 0 {
                 parts.push(format!("{n} image{}", plural(n)));
             }
+            let a = ins.audios.len();
+            if a > 0 {
+                parts.push(format!("{a} audio clip{}", plural(a)));
+            }
             if link {
                 parts.push("a web page".into());
             }
@@ -869,13 +735,6 @@ fn describe(mode: Mode, ins: &Inputs, link: bool) -> String {
                 "continuing the previous video to a last frame".into()
             } else {
                 "continuing the previous video".into()
-            }
-        }
-        Mode::Edit => {
-            if n > 0 {
-                format!("video edit of the previous video + {n} reference image{}", plural(n))
-            } else {
-                "video edit of the previous video".into()
             }
         }
     }
@@ -923,7 +782,7 @@ pub async fn prepare(
     let Some(api) = spec.map(|s| s.api).or_else(|| api_by_name(model)) else {
         return Err(err(format!(
             "`{model}` is not in the bot's Alibaba video model table and its API is unknown: use one of the listed \
-             HappyHorse or Wan video models"
+             HappyWan, HappyHorse or Wan video models"
         )));
     };
     let link = req.tools.contains(&Tool::Fetch);
@@ -966,8 +825,7 @@ pub async fn prepare(
         return Err(err(why.clone()));
     }
     let mode = mode_for(api, &ins, link, model)?;
-    let needs_prompt =
-        matches!(mode, Mode::Text) || matches!(api, Api::HhR2v | Api::HhEdit | Api::Wan27R2v | Api::LegacyR2v);
+    let needs_prompt = mode == Mode::Text || api == Api::HhR2v;
     if needs_prompt && ins.prompt.is_empty() {
         return Err(err(format!("`{model}` needs a prompt (the text of the message)")));
     }
@@ -976,7 +834,10 @@ pub async fn prepare(
     let mut notes = ins.notes.clone();
     let mut warnings = Vec::new();
     let mut unused: Vec<String> = Vec::new();
-    let mut why_unused = "";
+    let mut why_unused = String::new();
+    // HappyWan and Wan 3.0 decide from the prompt whether a video replied to is edited or extended.
+    let family = if api == Api::HappyWan { "HappyWan" } else { "Wan" };
+    let source_video = api.all_in_one() && ins.video.is_some();
     let mut parameters = Map::new();
     let mut applied = Vec::new();
     let mut settings = vec![describe(mode, &ins, link)];
@@ -988,7 +849,7 @@ pub async fn prepare(
     };
 
     if let Some(s) = spec {
-        // Resolution (or the older `size`, with the ratio).
+        // Resolution and ratio.
         let tier = match req.image_size.as_deref() {
             None => s.resolutions.last().copied().unwrap_or("1080P"),
             Some(z) => match tier_for(z).filter(|t| s.resolutions.contains(t)) {
@@ -1002,16 +863,6 @@ pub async fn prepare(
             },
         };
         let ratio = match &req.aspect_ratio {
-            Some(r) if s.api.sized() => {
-                if !SIZES.iter().any(|(t, x, _)| *t == tier && x == r) {
-                    let here: Vec<&str> = SIZES.iter().filter(|(t, _, _)| *t == tier).map(|(_, x, _)| *x).collect();
-                    return Err(err(format!(
-                        "aspect ratio {r} is not available for `{model}` at {tier}; ratios: {}",
-                        here.join(", ")
-                    )));
-                }
-                Some(r.clone())
-            }
             Some(r) if s.api.ratio() => {
                 if !s.ratios.contains(&r.as_str()) {
                     return Err(err(format!(
@@ -1019,9 +870,9 @@ pub async fn prepare(
                         s.ratios.join(", ")
                     )));
                 }
-                if api == Api::Wan3 && ins.video.is_some() {
+                if source_video {
                     unused.push(format!("aspect ratio {r}"));
-                    why_unused = "Wan keeps the source video's aspect ratio in an edit or an extension";
+                    why_unused = format!("{family} keeps the source video's aspect ratio in an edit or an extension");
                     None
                 } else {
                     Some(r.clone())
@@ -1029,56 +880,32 @@ pub async fn prepare(
             }
             Some(r) => {
                 unused.push(format!("aspect ratio {r}"));
-                why_unused = if s.api.edits() {
-                    "an edit keeps the source video's aspect ratio"
-                } else if mode == Mode::Continue {
+                why_unused = if mode == Mode::Continue {
                     "a continued video keeps its aspect ratio"
                 } else {
                     "image-to-video takes the image's aspect ratio"
-                };
+                }
+                .into();
                 None
             }
             None => None,
         };
-        if s.api.sized() {
-            let r = ratio.as_deref().unwrap_or("16:9");
-            let size = SIZES.iter().find(|(t, x, _)| *t == tier && *x == r).map(|(_, _, z)| *z).unwrap_or("1920*1080");
-            set("size", json!(size), src(user.image_size.is_some() || user.aspect_ratio.is_some()), &mut parameters);
-            settings.push(format!("size {size} ({tier} {r})"));
-        } else {
-            set("resolution", json!(tier), src(user.image_size.is_some()), &mut parameters);
-            settings.push(format!("resolution {tier}"));
-            if let Some(r) = &ratio {
-                set("ratio", json!(r), src(user.aspect_ratio.is_some()), &mut parameters);
-                settings.push(format!("aspect ratio {r}"));
-            }
+        set("resolution", json!(tier), src(user.image_size.is_some()), &mut parameters);
+        settings.push(format!("resolution {tier}"));
+        if let Some(r) = &ratio {
+            set("ratio", json!(r), src(user.aspect_ratio.is_some()), &mut parameters);
+            settings.push(format!("aspect ratio {r}"));
         }
         // Length.
         if let Some(sec) = req.seconds {
-            let video_refs = api == Api::Wan27R2v && ins.video.is_some();
-            let ok = match s.seconds {
-                Seconds::Range(a, b) => (a..=if video_refs { b.min(10) } else { b }).contains(&sec),
-                Seconds::Set(v) => v.contains(&sec),
-                Seconds::Fixed(_) | Seconds::Input => false,
-            };
-            if !ok {
-                return Err(err(match s.seconds {
-                    Seconds::Range(a, b) => format!(
-                        "`{model}` makes videos of {a}–{} s{} (sec={sec})",
-                        if video_refs { b.min(10) } else { b },
-                        if video_refs { " with a reference video" } else { "" }
-                    ),
-                    Seconds::Set(v) => format!(
-                        "`{model}` makes videos of {} s (sec={sec})",
-                        v.iter().map(u32::to_string).collect::<Vec<_>>().join(", ")
-                    ),
-                    Seconds::Fixed(f) => format!("`{model}` makes {f}-second videos only (no `sec=`)"),
-                    Seconds::Input => format!("`{model}` keeps the source video's length (no `sec=`)"),
-                }));
+            let (shortest, longest) = s.seconds;
+            if !(shortest..=longest).contains(&sec) {
+                return Err(err(format!("`{model}` makes videos of {shortest}–{longest} s (sec={sec})")));
             }
-            if api == Api::Wan3 && ins.video.is_some() {
+            if source_video {
                 unused.push(format!("sec={sec}"));
-                why_unused = "Wan keeps the source's length in an edit and picks the length of an extension";
+                why_unused =
+                    format!("{family} keeps the source's length in an edit and picks the length of an extension");
             } else {
                 set("duration", json!(sec), src(user.seconds.is_some()), &mut parameters);
                 settings.push(format!("{sec} s"));
@@ -1116,18 +943,9 @@ pub async fn prepare(
     }
     let video = ins.video.clone().unwrap_or_default();
     match api {
-        Api::LegacyT2v | Api::HhT2v | Api::Wan27T2v => {}
+        Api::HhT2v => {}
         Api::LegacyI2v => {
             input_obj.insert("img_url".into(), json!(first(0)));
-        }
-        Api::Kf2v => {
-            input_obj.insert("first_frame_url".into(), json!(first(0)));
-            if mode == Mode::FirstLast {
-                input_obj.insert("last_frame_url".into(), json!(first(1)));
-            }
-        }
-        Api::LegacyR2v => {
-            input_obj.insert("reference_urls".into(), json!([video]));
         }
         _ => {
             let mut media = Vec::new();
@@ -1143,6 +961,7 @@ pub async fn prepare(
                         media.push(item("reference_video", &video));
                     }
                     media.extend(ins.images.iter().map(|u| item("reference_image", u)));
+                    media.extend(ins.audios.iter().map(|u| item("reference_audio", u)));
                     if let Some(u) = &link_url {
                         media.push(item("link", u));
                     }
@@ -1153,22 +972,17 @@ pub async fn prepare(
                         media.push(item("last_frame", u));
                     }
                 }
-                Mode::Edit => {
-                    media.push(item("video", &video));
-                    media.extend(ins.images.iter().map(|u| item("reference_image", u)));
-                }
             }
             if !media.is_empty() {
                 input_obj.insert("media".into(), Value::Array(media));
             }
         }
     }
-    let path = if api == Api::Kf2v { IMAGE2VIDEO } else { SYNTHESIS };
     let body = json!({"model": model, "input": input_obj, "parameters": parameters});
     Ok(Prepared {
         dialect: DIALECT,
         model: model.to_string(),
-        url: format!("{}{path}", native_root(&cfg.base_url)),
+        url: format!("{}{SYNTHESIS}", native_root(&cfg.base_url)),
         body,
         applied,
         warnings,
@@ -1240,15 +1054,8 @@ fn tool_input(body: &Value) -> Value {
             None => {}
         }
     }
-    for k in ["img_url", "first_frame_url", "last_frame_url"] {
-        if input.get(k).is_some() {
-            count(k);
-        }
-    }
-    if let Some(r) = input.get("reference_urls").and_then(Value::as_array) {
-        for _ in r {
-            count("reference_urls");
-        }
+    if input.get("img_url").is_some() {
+        count("img_url");
     }
     for (k, n) in kinds {
         o.insert(k, json!(n));
@@ -1275,10 +1082,11 @@ fn tool_output(task: &Value) -> Value {
     Value::Object(o)
 }
 
-fn call(name: &str, id: &str, status: &str, input: Option<Value>, output: Option<Value>) -> StreamEvent {
+/// The tool call that shows a task.
+fn call(id: &str, status: &str, input: Option<Value>, output: Option<Value>) -> StreamEvent {
     StreamEvent::Tool(ToolCall {
         id: Some(id.to_string()),
-        name: name.into(),
+        name: "video_generation".into(),
         status: Some(status.to_string()),
         input,
         output,
@@ -1322,11 +1130,6 @@ pub async fn stream(
 ) -> (Result<Value, LlmError>, CallOutcome) {
     let h = http(client, cfg, observer, cancel);
     let mut outcome = CallOutcome::default();
-    let name = if spec(&p.model).map(|s| s.api).or_else(|| api_by_name(&p.model)).is_some_and(Api::edits) {
-        "video_edit"
-    } else {
-        "video_generation"
-    };
     let mut shown = String::new();
     let (id, poll_url) = if p.body.is_null() {
         (p.url.rsplit('/').next().unwrap_or_default().to_string(), p.url.clone())
@@ -1348,7 +1151,7 @@ pub async fn stream(
         };
         sink.event(StreamEvent::Meta { upstream_id: Some(id.clone()), provider: None, model: None });
         let status = body.pointer("/output/task_status").and_then(Value::as_str).unwrap_or("PENDING").to_string();
-        sink.event(call(name, &id, &status, Some(tool_input(&p.body)), None));
+        sink.event(call(&id, &status, Some(tool_input(&p.body)), None));
         shown = status;
         let item = json!({"task_id": id});
         sink.event(StreamEvent::Checkpoint(item.clone()));
@@ -1365,7 +1168,7 @@ pub async fn stream(
         };
         let status = task.pointer("/output/task_status").and_then(Value::as_str).unwrap_or("PENDING").to_string();
         match status.as_str() {
-            "SUCCEEDED" => return (finish(&h, cfg, p, name, &id, &task, sink).await, outcome),
+            "SUCCEEDED" => return (finish(&h, cfg, p, &id, &task, sink).await, outcome),
             "FAILED" | "CANCELED" | "UNKNOWN" => {
                 let out = task.get("output").cloned().unwrap_or(Value::Null);
                 let shown_error = out.get("code").map(|_| {
@@ -1377,14 +1180,14 @@ pub async fn stream(
                     }
                     json!({"error": o})
                 });
-                sink.event(call(name, &id, &status, None, shown_error));
+                sink.event(call(&id, &status, None, shown_error));
                 sink.event(StreamEvent::Checkpoint(Value::Null));
                 outcome.continuation = None;
                 return (Err(task_error(&status, &task)), outcome);
             }
             _ => {
                 if status != shown {
-                    sink.event(call(name, &id, &status, None, None));
+                    sink.event(call(&id, &status, None, None));
                     shown = status;
                 }
                 if let Err(e) = media::pause(POLL_EVERY, cancel).await {
@@ -1399,7 +1202,6 @@ async fn finish(
     h: &Http<'_>,
     cfg: &DirectConfig,
     p: &Prepared,
-    name: &str,
     id: &str,
     task: &Value,
     sink: &mut dyn EventSink,
@@ -1409,15 +1211,18 @@ async fn finish(
         e.details = Some(task.clone());
         return Err(e);
     };
+    // The model that made (and is billed for) the video: Wan 3.0 prime may run on the standard model.
+    if let Some(m) = served_model(task) {
+        sink.event(StreamEvent::Meta { upstream_id: None, provider: None, model: Some(m.to_string()) });
+    }
     // Billed once the video is made: counted even if downloading it fails.
     sink.event(StreamEvent::Usage(usage(p, task, cfg.cny_per_usd)));
     let (data, mime) = h.download(url).await?;
     let mime = mime.filter(|m| m.starts_with("video/")).unwrap_or_else(|| "video/mp4".into());
-    sink.event(call(name, id, "SUCCEEDED", None, Some(tool_output(task))));
+    sink.event(call(id, "SUCCEEDED", None, Some(tool_output(task))));
     // The output's own length (the billed one adds an input video).
     let u = task.get("usage").unwrap_or(&Value::Null);
-    let secs =
-        ["output_video_duration", "video_duration", "duration"].iter().find_map(|k| u.get(*k).and_then(Value::as_f64));
+    let secs = ["output_video_duration", "duration"].iter().find_map(|k| u.get(*k).and_then(Value::as_f64));
     let file = match secs.filter(|s| *s > 0.0) {
         Some(s) if s.fract() == 0.0 => format!("{}-{s}s.mp4", p.model),
         Some(s) => format!("{}-{s:.1}s.mp4", p.model),
@@ -1428,43 +1233,59 @@ async fn finish(
     Ok(task.clone())
 }
 
-/// The seconds DashScope bills: `duration` (input video + output), else
-/// `video_duration` (older models), else the output's.
+/// The seconds DashScope bills: `duration` (input video + output), else the
+/// output's.
 fn billed_seconds(u: &Value) -> Option<f64> {
-    ["duration", "video_duration", "output_video_duration"].iter().find_map(|k| u.get(*k).and_then(Value::as_f64))
+    ["duration", "output_video_duration"].iter().find_map(|k| u.get(*k).and_then(Value::as_f64))
 }
 
 /// The resolution tier of a finished task: `usage.SR`, else the request's.
 fn billed_tier(task: &Value, body: &Value) -> Option<String> {
-    let u = task.get("usage").cloned().unwrap_or(Value::Null);
-    if let Some(sr) = u.get("SR").and_then(Value::as_u64) {
+    if let Some(sr) = task.pointer("/usage/SR").and_then(Value::as_u64) {
         return Some(format!("{sr}P"));
     }
-    let params = body.get("parameters").cloned().unwrap_or(Value::Null);
-    if let Some(r) = params.get("resolution").and_then(Value::as_str) {
-        return Some(r.to_string());
-    }
-    let size = u.get("size").or_else(|| params.get("size")).and_then(Value::as_str)?;
-    SIZES.iter().find(|(_, _, z)| *z == size).map(|(t, _, _)| t.to_string())
+    body.pointer("/parameters/resolution").and_then(Value::as_str).map(str::to_string)
 }
 
-/// CNY of a finished task: its billed seconds at the price of its resolution
-/// (the highest when unknown), silent or with audio.
-pub fn cost_cny(spec: &Spec, seconds: f64, tier: Option<&str>, silent: bool) -> f64 {
-    let table = if silent && !spec.silent_price.is_empty() { spec.silent_price } else { spec.price };
+/// The model DashScope billed the task as (`usage.served_model`, Wan 3.0
+/// prime: "实际提供服务的模型，用于计量计费…降级时为 wan3.0-video").
+fn served_model(task: &Value) -> Option<&str> {
+    task.pointer("/usage/served_model").and_then(Value::as_str).filter(|m| !m.is_empty())
+}
+
+/// CNY per second of `tier` in `table` (the highest when unknown).
+fn per_second(table: &[(&str, f64)], tier: Option<&str>) -> f64 {
     let top = table.last().map_or(0.0, |(_, p)| *p);
-    let per = tier.and_then(|t| table.iter().find(|(x, _)| x.eq_ignore_ascii_case(t))).map_or(top, |(_, p)| *p);
-    seconds * per
+    tier.and_then(|t| table.iter().find(|(x, _)| x.eq_ignore_ascii_case(t))).map_or(top, |(_, p)| *p)
+}
+
+/// CNY of `seconds` at the price of the output's resolution.
+pub fn cost_cny(spec: &Spec, seconds: f64, tier: Option<&str>) -> f64 {
+    seconds * per_second(spec.price, tier)
+}
+
+/// CNY of a finished task: its billed seconds at the price of its resolution;
+/// where input video has its own price (happywan-prime), its seconds at that
+/// price and the output's at the output price.
+fn task_cny(spec: &Spec, u: &Value, tier: Option<&str>) -> Option<f64> {
+    let secs = |k: &str| u.get(k).and_then(Value::as_f64);
+    if !spec.input_price.is_empty()
+        && let (Some(input), Some(output)) = (secs("input_video_duration"), secs("output_video_duration"))
+    {
+        return Some(input * per_second(spec.input_price, tier) + cost_cny(spec, output, tier));
+    }
+    Some(cost_cny(spec, billed_seconds(u)?, tier))
 }
 
 fn usage(p: &Prepared, task: &Value, cny_per_usd: f64) -> Usage {
     let u = task.get("usage").cloned().unwrap_or(Value::Null);
-    let cost = spec(&p.model)
-        .zip(billed_seconds(&u))
-        .map(|(s, secs)| {
-            let silent = p.body.pointer("/parameters/audio").and_then(Value::as_bool) == Some(false);
-            cost_cny(s, secs, billed_tier(task, &p.body).as_deref(), silent)
-        })
+    // "计费按该字段返回的模型计算": a served model outside the table has no known price.
+    let priced = match served_model(task) {
+        Some(m) => spec(m),
+        None => spec(&p.model),
+    };
+    let cost = priced
+        .and_then(|s| task_cny(s, &u, billed_tier(task, &p.body).as_deref()))
         .and_then(|c| usd(c, Currency::Cny, cny_per_usd));
     Usage {
         cost_usd: cost,
