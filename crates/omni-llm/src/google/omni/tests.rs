@@ -245,6 +245,92 @@ async fn a_reply_continues_the_interaction_or_sends_the_video() {
     assert!(p.notes.iter().all(|n| n.starts_with("video resolution is")), "{:?}", p.notes);
 }
 
+/// A minimal MP4 that says it lasts `ms` milliseconds (`ftyp`, and a `moov` with its
+/// `mvhd`: version 0, or 1 with 64-bit times).
+fn mp4_of(ms: u64, version: u8) -> Vec<u8> {
+    let boxed = |kind: &[u8; 4], body: &[u8]| {
+        let mut b = ((body.len() + 8) as u32).to_be_bytes().to_vec();
+        b.extend(kind);
+        b.extend(body);
+        b
+    };
+    let mut mvhd = vec![version, 0, 0, 0];
+    if version == 1 {
+        mvhd.extend([0; 16]);
+        mvhd.extend(1000u32.to_be_bytes());
+        mvhd.extend(ms.to_be_bytes());
+    } else {
+        mvhd.extend([0; 8]);
+        mvhd.extend(1000u32.to_be_bytes());
+        mvhd.extend((ms as u32).to_be_bytes());
+    }
+    mvhd.extend([0; 80]);
+    let mut out = boxed(b"ftyp", b"isom\0\0\0\0isom");
+    out.extend(boxed(b"free", b""));
+    out.extend(boxed(b"moov", &boxed(b"mvhd", &mvhd)));
+    out
+}
+
+#[test]
+fn mp4_lengths() {
+    assert_eq!(mp4_seconds(&mp4_of(2_500, 0)), Some(2.5));
+    assert_eq!(mp4_seconds(&mp4_of(12_000, 1)), Some(12.0));
+    assert_eq!(mp4_seconds(b"\0\0\0\x18ftypmp42-omni-video"), None);
+    // A box that claims more than the file has.
+    let mut bad = mp4_of(1_000, 0);
+    bad[3] = 0xff;
+    assert_eq!(mp4_seconds(&bad), None);
+}
+
+/// Reference videos are "only supported when generating a new video, not when
+/// editing or extending": up to 3 of up to 3 s each for 3–10 s, one for 11–15 s.
+/// One video can also be edited or extended (the model decides), so it may be longer.
+#[tokio::test]
+async fn reference_videos_within_the_guides_limits() {
+    let clip = |name: &str, ms: u64| file(name, "video/mp4", &mp4_of(ms, 0));
+    let (a, ba) = clip("a.mp4", 3_000);
+    let (b, bb) = clip("b.mp4", 2_000);
+    let (c, bc) = clip("c.mp4", 3_003);
+    let (d, bd) = clip("d.mp4", 1_000);
+    let (long, bl) = clip("long.mp4", 12_000);
+    let blobs = MemBlobs(vec![ba, bb, bc, bd, bl]);
+    let msg = |videos: Vec<Part>| vec![user([vec![Part::text("A dance in their style")], videos].concat())];
+    // Three short ones (3.003 s is a 3 s clip at 29.97 fps): references for the default 10 s.
+    let p = prep_with(OMNI, &[], &msg(vec![a.clone(), b.clone(), c.clone()]), &blobs).await.unwrap();
+    assert_eq!(p.settings[0], "from 3 videos");
+    let e = prep_with(OMNI, &[], &msg(vec![a.clone(), b.clone(), c.clone(), d.clone()]), &blobs).await.unwrap_err();
+    assert!(e.message.contains("at most 3 reference videos (4 given)"), "{}", e.message);
+    // Over 10 s: one reference video.
+    let e = prep_with(OMNI, &[kv("sec", "12")], &msg(vec![a.clone(), b.clone()]), &blobs).await.unwrap_err();
+    assert!(
+        e.message.contains("one reference video for a video of 11–15 s (2 given; up to 3 for 3–10 s)"),
+        "{}",
+        e.message
+    );
+    assert!(prep_with(OMNI, &[kv("sec", "12")], &msg(vec![b.clone()]), &blobs).await.is_ok());
+    // A long one among several cannot be a reference; alone it is edited or extended.
+    let e = prep_with(OMNI, &[], &msg(vec![b.clone(), long.clone()]), &blobs).await.unwrap_err();
+    assert!(e.message.contains("reference videos of up to 3 s (video 2 of 2 is 12.0 s)"), "{}", e.message);
+    let p = prep_with(OMNI, &[], &msg(vec![long.clone()]), &blobs).await.unwrap();
+    assert_eq!(p.settings[0], "from 1 video");
+    // A reply to this model's own video edits or extends it: no reference videos.
+    let own = NativeOutput {
+        dialect: DIALECT.into(),
+        model: OMNI.into(),
+        payload: json!({"id": "v1_prev", "status": "completed"}),
+        context_tokens: None,
+    };
+    let generated = BlobRef::for_bytes(b"generated", "video/mp4");
+    let made = Part::File { blob: generated, filename: Some("v.mp4".into()), generated: true };
+    let h = vec![
+        Turn::user_text("A violinist on a stage"),
+        answer(vec![made], Some(own)),
+        user(vec![Part::text("Make her dance like this"), b.clone()]),
+    ];
+    let e = prep_with(OMNI, &[], &h, &blobs).await.unwrap_err();
+    assert!(e.message.contains("takes reference videos only for a new video"), "{}", e.message);
+}
+
 // ------------------------------------------------------------------ HTTP (local fake Gemini API)
 
 /// Requests the server got: `METHOD path?query`, the `x-goog-api-key`, the JSON body.

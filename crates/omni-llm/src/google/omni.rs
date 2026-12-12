@@ -19,7 +19,8 @@
 //!   videos with native audio, 360p / 720p / 1080p / 4K at 24 fps, up to 6
 //!   reference images, conversational editing and extension). Deprecated
 //!   and shut-down ids (`gemini-omni-1.1-flash`, which Google routes to 1.2
-//!   from 2026-12-03; the preview; every Veo model) are not in the table.
+//!   from 2026-12-10, deprecations page 2026-12-12; the preview; every Veo
+//!   model) are not in the table.
 //! - **The job**: created with `background: true` (it runs on Google's side,
 //!   stored as background execution requires; `store` is left at its
 //!   default, true), the interaction id checkpointed at once, then polled
@@ -48,7 +49,14 @@
 //!   attached ones; edited or extended by the model, or references), then
 //!   images (a generated image of the answer replied to first, then the
 //!   message's; the model decides from the prompt whether they are frames or
-//!   references), then the text; at most 6 images and 3 videos on 1.2. A reply
+//!   references), then the text; at most 6 images on 1.2. Videos: one is
+//!   edited, extended or a reference (the model decides); two or more can
+//!   only be reference videos, which are "only supported when generating a
+//!   new video, not when editing or extending an existing video": up to 3 of
+//!   up to 3 s each for a video of 3–10 s (the default 10 s included), one
+//!   for 11–15 s (the guide, 2026-12-12; checked before sending, the lengths
+//!   of MP4 and MOV files from their `mvhd`, other formats left to Google),
+//!   and none with a reply to this model's own video. A reply
 //!   to this model's own answer continues that interaction
 //!   (`previous_interaction_id`: "edit generated videos … without re-uploading
 //!   the previous video"; extending generated videos works in every region and
@@ -118,7 +126,8 @@ pub struct Spec {
     pub max_seconds: u32,
     /// Reference images per request (`None`: not documented).
     pub max_images: Option<usize>,
-    /// Videos per request (references, or one to edit or extend).
+    /// Reference videos for a new video of up to 10 s (one for 11–15 s; up to
+    /// 3 s each). One video can also be edited or extended.
     pub max_videos: Option<usize>,
     /// USD per 1M tokens: input (text, image, video), text and thinking output, video output.
     pub input: f64,
@@ -156,7 +165,14 @@ pub fn card(s: &Spec) -> crate::card::ModelCard {
         c.row(LIMITS, "reference images", format!("up to {n}"));
     }
     if let Some(n) = s.max_videos {
-        c.row(LIMITS, "videos", format!("up to {n} (references, or one to edit or extend)"));
+        c.row(
+            LIMITS,
+            "videos",
+            format!(
+                "one to edit or extend, or reference videos for a new video: up to {n} of up to \
+                 {REFERENCE_SECONDS} s each (one for videos over 10 s)"
+            ),
+        );
     }
     c.caps(&Caps);
     c.row(OUTPUT, "aspect ratios", RATIOS.join(", "));
@@ -204,6 +220,11 @@ const VIDEO_TYPES: &[&str] = &[
 ];
 /// `VideoResponseFormat.aspect_ratio` values.
 const RATIOS: &[&str] = &["16:9", "9:16"];
+/// The longest reference video, in seconds (the Omni guide, 2026-12-12).
+const REFERENCE_SECONDS: u32 = 3;
+/// The video length Omni makes when none is asked for ("the model defaults to
+/// 10 seconds").
+const DEFAULT_SECONDS: u32 = 10;
 
 /// What the Interactions API takes for an Omni model (official = route).
 struct Caps;
@@ -255,8 +276,14 @@ fn previous_interaction(history: &[Turn], model: &str) -> Option<String> {
     native.payload.get("id").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string)
 }
 
-/// An input image or video as a content item (base64), its type checked.
-async fn media_item(b: &BlobRef, kind: &str, model: &str, blobs: &dyn BlobLoader) -> Result<Value, LlmError> {
+/// An input image or video as a content item (base64), its type checked; and
+/// a video's length where its container tells it (MP4, MOV).
+async fn media_item(
+    b: &BlobRef,
+    kind: &str,
+    model: &str,
+    blobs: &dyn BlobLoader,
+) -> Result<(Value, Option<f64>), LlmError> {
     let mime = media::base_mime(&b.mime);
     let (mime, allowed) = match kind {
         "image" => (if mime == "image/jpg" { "image/jpeg".to_string() } else { mime }, IMAGE_TYPES),
@@ -271,7 +298,48 @@ async fn media_item(b: &BlobRef, kind: &str, model: &str, blobs: &dyn BlobLoader
         )));
     }
     let bytes = provider::load(blobs, b).await?;
-    Ok(json!({"type": kind, "data": provider::b64(&bytes), "mime_type": mime}))
+    let seconds = if matches!(mime.as_str(), "video/mp4" | "video/mov") { mp4_seconds(&bytes) } else { None };
+    Ok((json!({"type": kind, "data": provider::b64(&bytes), "mime_type": mime}), seconds))
+}
+
+/// The length (seconds) of an MP4 or MOV file, from the `mvhd` box of its
+/// `moov` (no decoding); `None` if the file does not say. The sizes come from
+/// the file: every box must end after it starts and inside its parent.
+fn mp4_seconds(b: &[u8]) -> Option<f64> {
+    fn be32(b: &[u8], at: usize) -> Option<u32> {
+        Some(u32::from_be_bytes(b.get(at..at.checked_add(4)?)?.try_into().ok()?))
+    }
+    fn be64(b: &[u8], at: usize) -> Option<u64> {
+        Some(u64::from_be_bytes(b.get(at..at.checked_add(8)?)?.try_into().ok()?))
+    }
+    // The box `kind` inside `b[from..to]`: (payload start, end).
+    fn find(b: &[u8], from: usize, to: usize, kind: &[u8; 4]) -> Option<(usize, usize)> {
+        let mut at = from;
+        while at.checked_add(8)? <= to {
+            let size = be32(b, at)?;
+            let (start, end) = match size {
+                1 => (at + 16, at.checked_add(usize::try_from(be64(b, at + 8)?).ok()?)?),
+                0 => (at + 8, to),
+                s if s >= 8 => (at + 8, at.checked_add(s as usize)?),
+                _ => return None,
+            };
+            if end > to || end <= at || start > end {
+                return None;
+            }
+            if b.get(at + 4..at + 8)? == kind {
+                return Some((start, end));
+            }
+            at = end;
+        }
+        None
+    }
+    let moov = find(b, 0, b.len(), b"moov")?;
+    let (mvhd, _) = find(b, moov.0, moov.1, b"mvhd")?;
+    let (units, scale) = match b.get(mvhd)? {
+        1 => (be64(b, mvhd + 24)?, be32(b, mvhd + 20)?),
+        _ => (u64::from(be32(b, mvhd + 16)?), be32(b, mvhd + 12)?),
+    };
+    (scale > 0).then(|| units as f64 / f64::from(scale))
 }
 
 fn count(n: usize, what: &str) -> String {
@@ -338,6 +406,14 @@ pub async fn prepare(
     let previous = previous_interaction(input.history, model);
     let MediaInput { prompt, answer_images, answer_video, own_images, own_videos, mut notes } =
         media::media_input(input.history, model, "the Gemini API")?;
+    // A reply to this model's own video edits or extends it, and reference videos are
+    // "only supported when generating a new video, not when editing or extending".
+    if previous.is_some() && !own_videos.is_empty() {
+        return Err(err(format!(
+            "`{model}` takes reference videos only for a new video, not when it edits or extends one (this message \
+             replies to its video): send them in a new message"
+        )));
+    }
     let videos: Vec<&BlobRef> = answer_video.iter().filter(|_| previous.is_none()).chain(&own_videos).collect();
     let images: Vec<&BlobRef> = answer_images.iter().chain(&own_images).collect();
     if let Some(max) = spec.and_then(|s| s.max_images)
@@ -345,20 +421,48 @@ pub async fn prepare(
     {
         return Err(err(format!("`{model}` takes at most {max} reference images ({} given)", images.len())));
     }
+    // Two or more videos can only be references (an edit or an extension takes one video).
+    let length = req.seconds.unwrap_or(DEFAULT_SECONDS);
     if let Some(max) = spec.and_then(|s| s.max_videos)
-        && videos.len() > max
+        && videos.len() > 1
     {
-        return Err(err(format!("`{model}` takes at most {max} videos ({} given)", videos.len())));
+        if length > 10 {
+            return Err(err(format!(
+                "`{model}` takes one reference video for a video of 11–15 s ({} given; up to {max} for 3–10 s): two \
+                 or more videos are references for a new video",
+                videos.len()
+            )));
+        }
+        if videos.len() > max {
+            return Err(err(format!(
+                "`{model}` takes at most {max} reference videos ({} given): two or more videos are references for a \
+                 new video",
+                videos.len()
+            )));
+        }
     }
     if prompt.is_empty() && images.is_empty() && videos.is_empty() {
         return Err(err(format!("`{model}` needs a prompt (the text of the message)")));
     }
     let mut content = Vec::new();
-    for v in &videos {
-        content.push(media_item(v, "video", model, blobs).await?);
+    for (i, v) in videos.iter().enumerate() {
+        let (item, seconds) = media_item(v, "video", model, blobs).await?;
+        // A little over 3 s passes: a 3 s clip's container can say 3.003 s (29.97 fps).
+        if spec.is_some()
+            && videos.len() > 1
+            && let Some(s) = seconds.filter(|s| *s > f64::from(REFERENCE_SECONDS) + 0.05)
+        {
+            return Err(err(format!(
+                "`{model}` takes reference videos of up to {REFERENCE_SECONDS} s (video {} of {} is {s:.1} s): two or \
+                 more videos are references for a new video; an edit or an extension takes one video",
+                i + 1,
+                videos.len()
+            )));
+        }
+        content.push(item);
     }
     for i in &images {
-        content.push(media_item(i, "image", model, blobs).await?);
+        content.push(media_item(i, "image", model, blobs).await?.0);
     }
     let body_input = if content.is_empty() {
         json!(prompt)
