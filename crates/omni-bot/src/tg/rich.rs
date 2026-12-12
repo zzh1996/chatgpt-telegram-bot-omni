@@ -320,6 +320,8 @@ pub fn received_text(blocks: &[tl::enums::PageBlock]) -> String {
             }
             B::Photo(x) => cap(&x.caption, out),
             B::Document(x) => cap(&x.caption, out),
+            B::Video(x) => cap(&x.caption, out),
+            B::Audio(x) => cap(&x.caption, out),
             other => out.push_str(&format!("<{other:?}>")),
         }
     }
@@ -366,4 +368,30 @@ pub fn expected_text(blocks: &[RBlock]) -> String {
     let mut out = String::new();
     blocks.iter().for_each(|b| blk(b, &mut out));
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Videos and audio are read back by their captions, like photos and files:
+    /// a reply with a video is not mistaken for one whose text Telegram altered.
+    #[test]
+    fn media_captions_are_read_back() {
+        let cap = |s: &str| -> tl::enums::PageCaption {
+            tl::types::PageCaption { text: plain(s), credit: tl::enums::RichText::TextEmpty }.into()
+        };
+        let stored: Vec<tl::enums::PageBlock> = vec![
+            tl::types::PageBlockVideo {
+                autoplay: false,
+                r#loop: false,
+                spoiler: false,
+                video_id: 1,
+                caption: cap("clip.mp4 · 6.1 MB"),
+            }
+            .into(),
+            tl::types::PageBlockAudio { audio_id: 2, caption: cap("speech.mp3 · 32 KB") }.into(),
+        ];
+        assert_eq!(received_text(&stored), "\u{1}clip.mp4 · 6.1 MB\u{1}speech.mp3 · 32 KB");
+    }
 }
