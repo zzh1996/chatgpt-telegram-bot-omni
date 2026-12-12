@@ -1,6 +1,7 @@
 # Gemini API (Gemini Developer API / AI Studio) and how OpenRouter maps it
 
 Research snapshot: **2026-11-11**. Every claim links to a page fetched that day (link list in [Sources](#sources)). Anything not backed by a fetched page is marked **UNVERIFIED**. Abbreviations: **GC** = `generateContent` / `streamGenerateContent`; **IA** = Interactions API; **OR** = OpenRouter.
+Section 12 updates this snapshot on 2026-12-12 (Nano Banana 3, Argon's shutdown, Gemini 4 cache writes, search query counts, Office documents as page images, Omni reference videos).
 
 > **Doc landscape.** `ai.google.dev/gemini-api/docs/*` now 301-redirects to `aistudio.google.com/docs/*`. Every page has a Markdown twin (append `.md`); pages come in two flavours: default = IA, `?generate-content=true` = GC. The full corpus is `https://aistudio.google.com/llms-full.txt`. Google labels GC "legacy … still supported" and tells integrators to use IA "as the default across all workflows" ([llms.txt][g-llms], [IA overview][g-ia]).
 
@@ -8,7 +9,7 @@ Research snapshot: **2026-11-11**. Every claim links to a page fetched that day 
 
 ## 0. TL;DR for the Rust rewrite
 
-1. **Model line-up moved on**: `gemini-4-carbon` (GA 2026-11-10), `gemini-4-argon` (GA 2026-10-13), `gemini-3.8-flash` (default Flash). `gemini-2.5-pro`/`-flash` auto-route to 3.8 Flash / 3.5 Flash-Lite on 2026-12-01; 3.7/3.5 Flash already auto-route ([changelog][g-changelog], [deprecations][g-deprec]).
+1. **Model line-up moved on**: `gemini-4-carbon` (GA 2026-11-10), `gemini-4-argon` (GA 2026-10-13), `gemini-3.8-flash` (default Flash). `gemini-2.5-pro`/`-flash` auto-route to 3.8 Flash / 3.5 Flash-Lite on 2026-12-01; 3.7/3.5 Flash already auto-route ([changelog][g-changelog], [deprecations][g-deprec]). Since then: Argon shuts down on 2026-12-15 (routed to Carbon) and Nano Banana 3 is GA (2026-12-08): §12.
 2. **Sampling params are dead on new models**: `temperature`/`topP`/`topK` are "silently ignored on Gemini 3.6 Flash and newer" (deprecation warning headers; future 400); `candidateCount` unsupported on Gemini 3+; a request whose last non-empty turn is `model` (prefill) → **400** on 3.6+ ([GC request ref][g-ref-req], [3.6 guide][g-36], [troubleshooting][g-trouble]). Keep the toggles (older models honour them) but label them.
 3. **Thinking** = `thinkingConfig.thinkingLevel` (`minimal|low|medium|high`, per-model subset) on Gemini 3/4; `thinkingBudget` only meaningful on 2.5 (on Gemini 4 it maps to a level with a warning; both together → 400) ([thinking][g-think]).
 4. **Gemini 4 output caps**: 32,768 tokens per non-streaming request, 65,536 per stream; past that the response ends `finishReason: CONTINUATION` + `continuationToken` ("long decode", up to 1M). In streams, after 32K tokens a checkpoint token arrives every ~5K tokens → **a dropped GC stream can be resumed from the last checkpoint** ([long decode][g-ld]).
@@ -25,14 +26,15 @@ Research snapshot: **2026-11-11**. Every claim links to a page fetched that day 
 |---|---|---|---|---|
 | `gemini-4-neon` (GA 2026-11-18) | between Hydrogen and Carbon ("frontier-level intelligence with fast end-to-end task completion") | low / medium / high\* / xhigh (`minimal` → error) | 1,048,576 unified; 64K per request (stream and non-stream); long decode to 1M | paid tier only; $3 / $15, cache reads $0.15, flat over the window; Flex $1.50 / $7.50, Priority $5.40 / $27; implicit caching only; every tool incl. Maps and URL context; OpenRouter `google/gemini-4-neon` (AI Studio incl. flex/priority, Vertex) ([neon][g-neon]) |
 | `gemini-4-carbon` | strongest reasoning | low / medium\* / high (no `minimal`, cannot disable) | 1,048,576 **unified** in+out; 32K non-stream / 64K stream per request; long decode to 1M | explicit caching → error; sampling ignored; not on free tier; set ≥20 min HTTP timeouts ([carbon][g-carbon]) |
-| `gemini-4-argon` | efficient Gemini 4 | same | same | same ([argon][g-argon], [model page][g-m-argon]) |
+| `gemini-4-argon` | efficient Gemini 4; **shut down 2026-12-15** (routed to Carbon; §12.1) | same | same | same ([argon][g-argon], [model page][g-m-argon]) |
 | `gemini-3.8-flash` | default Flash | low / medium\* / high (`minimal` → error) | 1M in / 64K out | ([3.8][g-38]) |
 | `gemini-3.6-flash` | previous Flash | minimal / low / medium\* / high | 1M / 64K | ([thinking][g-think]) |
 | `gemini-3.5-flash-lite` | cheapest | minimal\* / low / medium / high | 1M / 64K | ([3.6 guide][g-36]) |
 | `gemini-3.1-pro-preview` | Pro preview | low / medium / high\* | 1M / 64K | >200K-token tiered price; `-customtools` variant ([3.5 guide][g-35], [pricing][g-pricing]) |
 | `gemini-3.1-flash-lite`, `gemini-3-flash-preview` | | minimal\*…high / minimal…high\* | 1M / 64K | ([3.5 guide][g-35]) |
 | `gemini-2.5-pro`, `gemini-2.5-flash` | deprecated | `thinkingBudget` only | 1M / 64K | access limited to past users since 2026-09-18 ([changelog][g-changelog]) |
-| `gemini-nano-banana-2.1` | image gen default | minimal / medium\* / high | 131K / 32K | 1K/2K/4K (no 512) ([image gen][g-img]) |
+| `gemini-nano-banana-3` (GA 2026-12-08) | image gen default since 2026-12-08 | minimal / medium\* / high | 131K / 64K | 1K/2K/4K/8K (no 512), `imageConfig.background`, Standard tier only (§12.2) ([model page][g-m-nb3]) |
+| `gemini-nano-banana-2.1` | image gen | minimal / medium\* / high | 131K / 32K | 1K/2K/4K (no 512) ([image gen][g-img]) |
 | `gemini-3.1-flash-image` | Nano Banana 2 (deprecated, no date) | minimal\* / high | 131K / 32K | 512/1K/2K/4K |
 | `gemini-3.1-flash-lite-image` | fastest image | minimal\* / high | 65K / 4K | 2K/4K unsupported ([model page][g-m-flimg]) |
 | `gemini-3-pro-image` | Nano Banana Pro | thinking always on | 65K / 32K | up to 14 reference images |
@@ -141,7 +143,7 @@ Precedence: per-part beats global. Recommended: images HIGH, PDFs MEDIUM, video 
 
 | Item | Detail |
 |---|---|
-| Request | `generationConfig.responseModalities: ["TEXT","IMAGE"]` (default for image models) or `["IMAGE"]`; `imageConfig.aspectRatio` ∈ `1:1 1:4 4:1 1:8 8:1 2:3 3:2 3:4 4:3 4:5 5:4 9:16 16:9 21:9` (1:4/4:1/1:8/8:1 only NB 2.1 & 3.1 Flash Image); `imageConfig.imageSize` ∈ `512` (3.1 Flash Image only) \| `1K` (default) \| `2K` \| `4K` — **uppercase K required, lowercase rejected** |
+| Request | `generationConfig.responseModalities: ["TEXT","IMAGE"]` (default for image models) or `["IMAGE"]`; `imageConfig.aspectRatio` ∈ `1:1 1:4 4:1 1:8 8:1 2:3 3:2 3:4 4:3 4:5 5:4 9:16 16:9 21:9` (1:4/4:1/1:8/8:1 only NB 3, NB 2.1 & 3.1 Flash Image); `imageConfig.imageSize` ∈ `512` (3.1 Flash Image only) \| `1K` (default) \| `2K` \| `4K` \| `8K` (NB 3 only, §12.2) — **uppercase K required, lowercase rejected**; `imageConfig.background` (NB 3 only, §12.2) |
 | Default aspect | matches input image, else 1:1 |
 | Thinking | Gemini 3 image models always think; produce up to **two interim "thought images"** (`thought:true`, not charged); last thought image = final image |
 | Inputs | up to 14 reference images (3 Pro Image: 5 high-fidelity); video input only NB 2.1 / 3.1 Flash / 3.1 Flash-Lite Image; no audio input |
@@ -370,7 +372,7 @@ No explicit GC rule found. IA guidance above suggests keeping them; the document
 
 | Field | Meaning |
 |---|---|
-| `webSearchQueries[]` | executed queries (billing unit on Gemini 3+; empty queries not billed) |
+| `webSearchQueries[]` | queries of the answer: since 2026-12 "can omit queries that the model does not cite", while billing counts every executed query (§12.4); empty queries not billed |
 | `imageSearchQueries[]` | image-search queries |
 | `searchEntryPoint.renderedContent` | HTML+CSS "Google Search" chip for Search Suggestions; `sdkBlob` base64 JSON |
 | `groundingChunks[]` | union: `web{uri, title}` (uri is a `vertexaisearch.cloud.google.com` redirect, title usually the domain); `image{sourceUri, imageUri, title, domain}`; `retrievedContext{uri,title,text,fileSearchStore,customMetadata,pageNumber,mediaId}`; `maps{uri,title,text,placeId,placeAnswerSources.reviewSnippets[{reviewId,googleMapsUri,title}]}` |
@@ -404,7 +406,7 @@ Sort supports by `endIndex` desc; insert `[n](uri)` markers at byte `endIndex` w
 | GCS registration | 2 GB/file, access ≤30 days | [file input][g-fin] |
 | Images | png, jpeg, webp, heic, heif (reference enum also gif, avif; IA also bmp, tiff); ≤3,600 per request | [image und.][g-imgu], [reference][g-ref], [IA ref][g-ref-ia] |
 | PDF | ≤50 MB or 1,000 pages; "each page = 258 tokens" (Gemini 3/4 instead use media-resolution budgets, 560/page default); pages scaled into 768–3072 px; Gemini 3: embedded text extracted and **not charged**, page images count as IMAGE | [documents][g-docs], [media res][g-mr] |
-| Office/OpenDocument | docx/dotx/odt/pptx → text (+ embedded images for docx/pptx); doc/ppt/odp → page images; xlsx/xls/ods → **first sheet only** (CSV / data+formulas) | [documents][g-docs] |
+| Office/OpenDocument | docx/dotx/odt/pptx → text (+ embedded images for docx/pptx); doc/ppt/odp → page images; xlsx/xls/ods → **first sheet only** (CSV / data+formulas). As of 2026-12-12 Gemini 4 reads all but the spreadsheets as page images, and every sheet (§12.5) | [documents][g-docs] |
 | Text-ish MIME | `text/plain, text/html, text/css, text/javascript, text/x-typescript, text/csv, text/markdown, text/x-python, text/xml, text/rtf, application/json, application/x-ipynb+json, application/x-python-code, application/x-javascript, application/x-typescript, application/rtf` (processed as plain text) | [reference][g-ref], [documents][g-docs] |
 | Audio | wav, mp3 (`audio/mp3`), aiff, aac, ogg, flac, `audio/mpeg`, m4a, l16, opus, alaw, mulaw, webm; ≤9.5 h total per prompt; 32 tok/s (25 tok/s on Gemini 3+ per media-res table); downsampled to 16 kbps mono | [audio][g-audio], [media res][g-mr] |
 | MP3 MIME quirk | Google lists **both** `audio/mp3` and `audio/mpeg`; samples use `audio/mp3` for uploads and `audio/mpeg` for counting — either works per docs; send Telegram's real type | [audio][g-audio] |
@@ -480,19 +482,20 @@ Retry guidance: exponential backoff with jitter on 429/408/5xx only; SDKs retry 
 
 | Model | Input | Output (incl. thinking) | Cached input | Notes |
 |---|---|---|---|---|
-| `gemini-4-carbon`, `gemini-4-argon` | $2.00 (→ $4.00 from 2026-12-01) | $10 (→ $20) | $0.10 (→ $0.20), implicit only | no free tier |
+| `gemini-4-carbon`, `gemini-4-argon` (shut down 2026-12-15) | $2.00 (→ $4.00 from 2026-12-01) | $10 (→ $20) | $0.10 (→ $0.20), implicit only; cache writes 1.25× input from 2027-01-12 (§12.3) | no free tier |
 | `gemini-3.8-flash`, `gemini-3.6-flash` | $0.75 (→ $1.50 from 2027-01-01) | $3.75 (→ $7.50) | $0.075 + $0.50/M tok·h storage (explicit) | |
 | `gemini-3.5-flash-lite` | $0.30 (all modalities) | $2.50 | $0.03 + $1/M·h | |
 | `gemini-3.1-pro-preview` | $2 (≤200K prompt) / $4 (>200K) | $12 / $18 | $0.20 / $0.40 + $4.50/M·h | tiered by prompt size |
 | `gemini-3.1-flash-lite` / `gemini-3-flash-preview` | $0.25 / $0.50 (text, image, video); **audio $0.50 / $1.00** | $1.50 / $3.00 | | separate audio rate on older models |
 | `gemini-2.5-pro` / `-flash` | $1.25/$2.50 (>200K) / $0.30 (+$1.00 audio) | $10/$15 / $2.50 | | deprecated |
+| `gemini-nano-banana-3` | $1.50 | $7.50 text/thinking; **$30 image** ($0.0336 1K, $0.0504 2K, $0.113 4K, $0.3402 8K) | | Standard and Batch only (§12.2) |
 | `gemini-nano-banana-2.1` | $1.50 | $7.50 text/thinking; **$30 image** (≈$0.0336 1K, $0.0504 2K, $0.113 4K) | | |
 | `gemini-3.1-flash-image` | $0.50 | $3 text; $60 image ($0.045 512, $0.067 1K, $0.101 2K, $0.151 4K) | | |
 | `gemini-3.1-flash-lite-image` | $0.25 | $1.50 text; $30 image ($0.0336 1K) | | |
 | `gemini-3-pro-image` | $2.00 | $12 text; $120 image ($0.134 1K/2K, $0.24 4K) | | |
 | `gemini-3.8-flash-tts` | $0.50 text (→ $1.00) | $9 audio (→ $18) | | |
 
-Modifiers: **Batch & Flex −50 %**; **Priority ≈ ×1.8** (e.g. 3.8 Flash $1.35/$6.75; Gemini 4 $3.60/$18) ([pricing][g-pricing]). **Implicit caching** automatic ≥4,096-token prompts on 3.6+/4 (2,048 on 2.5); Gemini 4 caches the previous request only if the new one adds ≥2,050 tokens; Gemini 4 cache hits −95 %, expiry 15–20 min ([caching][g-cache], [long decode][g-ld]). **Explicit caching**: default TTL 1 h, storage billed per hour, not on Gemini 4 ([caching][g-cache]).
+Modifiers: **Batch & Flex −50 %**; **Priority ≈ ×1.8** (e.g. 3.8 Flash $1.35/$6.75; Gemini 4 $3.60/$18) ([pricing][g-pricing]). **Implicit caching** automatic ≥4,096-token prompts on 3.6+/4 (2,048 on 2.5); Gemini 4 caches the previous request only if the new one adds ≥2,050 tokens; Gemini 4 cache hits −95 %, expiry 15–20 min ([caching][g-cache], [long decode][g-ld]); Gemini 4 cache writes cost 1.25× the tier's input rate from 2027-01-12 (§12.3). **Explicit caching**: default TTL 1 h, storage billed per hour, not on Gemini 4 ([caching][g-cache]).
 
 Tools: Google Search on Gemini 3+ = 5,000 free queries/month (shared across Gemini 3+), then **$14 / 1,000 executed queries**, default cap 1,500 RPD/project; Gemini 2.5 = $35 / 1,000 grounded prompts. Maps on Gemini 3+: same $14/1,000 queries with 5,000 free; 2.5: $25/1,000 prompts. URL context, code execution, computer use: token-priced (code/results billed as output when produced and input when re-read). Gemini 4 bills internal tool system instructions & declarations when grounding ([pricing][g-pricing], [search][g-search], [maps][g-maps], [code exec][g-code]).
 
@@ -560,6 +563,85 @@ Cost estimate (derived, not an official formula): `(promptTokenCount − cachedC
 - **TTS** limited to `pcm` output and ≤2 speakers; other Gemini TTS controls only through `provider.options` passthrough, and whether a passthrough `responseFormat` (WAV/MP3/Opus) is honoured is **UNVERIFIED** ([OR TTS][or-tts]).
 - **Error fidelity**: 500-class upstream messages masked; Gemini `SAFETY` blocks become 403 `content_policy_violation` instead of Google's 200 + `finishReason` (raw payload in `metadata.raw`) ([OR errors][or-errors]).
 - **Docs drift**: OR caching page still quotes 0.25× cached price and 2.5-era minimums; native-search model list omits 3.8/4 although live endpoints have it ([OR caching][or-cache], [OR web search][or-ws], [endpoints][or-ep-38]).
+
+---
+
+## 12. Update 2026-12-12
+
+Pages fetched 2026-12-12: [changelog][g-changelog], [deprecations][g-deprec], [Nano Banana 3 model page][g-m-nb3], [image generation][g-img] (both flavours), [pricing][g-pricing], [caching][g-cache] (both flavours), [Search][g-search], [documents][g-docs], [Omni][g-omni]. **Live** = real requests made on 2026-12-12 (outside the unit tests).
+
+### 12.1 Line-up
+
+- `gemini-4-argon`: deprecated 2026-12-01, shut down 2026-12-15, when requests "automatically route to gemini-4-carbon" (replacement: Carbon, or Neon for faster answers). The bot drops it (model table, prices, aliases `g4a` / `og4a`); §0.1 and §9 keep its rows for history.
+- `gemini-omni-1.1-flash` routes to `gemini-omni-1.2-flash` from 2026-12-10, at 1.2 Flash rates.
+- Kept: `gemini-3.1-flash-lite` (earliest shutdown 2027-05-07, more than 3 months away), `gemini-3.1-flash-image` (no shutdown date; replacement `gemini-nano-banana-3`).
+- `gemini-nano-banana-3` (Nano Banana 3): GA 2026-12-08, paid tier only; Nano Banana 2.1 stays.
+- Implicit caching on Gemini 4 can keep evicted prefixes on SSD for up to 12 h at no storage fee (2026-12-04).
+
+### 12.2 Nano Banana 3 (`gemini-nano-banana-3`)
+
+| Item | Docs | Live |
+|---|---|---|
+| Limits | 131,072 input / 65,536 output tokens | |
+| Input | text, image, video; "Image generation doesn't support audio inputs" | **PDF works** (not listed) |
+| Output | image and text | |
+| Thinking | `minimal` / `medium` (default) / `high` | |
+| Tools | Google Search with image search ("Grounding with Google Web and Image Search"); not Maps, URL context, code execution, function calling, context caching, structured output | `googleSearch` with `toolConfig.includeServerSideToolInvocations`: **the search calls come back as parts** (below); NB 2.1 and 3.1 Flash Image: **400** |
+| Tiers | Standard and Batch; the model page lists Flex and Priority inference as not supported | **`flex` and `priority` accepted and served** (no published price) |
+| Sizes, ratios | `1K` (default), `2K`, `4K`, `8K` (no 512); the 14 ratios of NB 2.1; 8K is 8192×8192 at 1:1, up to 22528×2816 at 8:1 | 8K: an 8192×8192 **JPEG of 13.3 MB**, 11,340 output tokens |
+| `imageConfig.background` | `AUTO` (default) / `TRANSPARENT` / `OPAQUE` (lowercase in the IA's `response_format`); format without a MIME type: transparent → RGBA PNG, opaque → JPEG, auto → PNG when the result is transparent, else JPEG; transparent with `image/jpeg` → 400 | an icon prompt with the default background: **PNG with alpha**; `TRANSPARENT`: PNG with alpha |
+| `imageConfig.task` | `UPSCALE` (direct upscaling to 2K/4K/8K of 1–14 images, 1,120 input tokens each; `aspectRatio` → 400; no tools) and `SVG_LAYERING` (layered SVG at the text and image rates); also layer decomposition, segmentation, mask editing (`BASE_IMAGE` / `MASK`) | not tried |
+| `maxOutputTokens` | Nano Banana models "don't support" it: it "doesn't cap image tokens or billed output" and "can cause incomplete or failed requests" | NB 3: **400 `INVALID_ARGUMENT`** "max_output_tokens is not supported for this model"; NB 2.1 accepts it |
+| Reference images | up to 14 (10 objects, 4 characters) | |
+| Latency | 4K/8K at `high` can take minutes: a client timeout of 300 s or more | |
+| Price (Standard, per 1M) | input $1.50; text and thinking $7.50; images $30 (1K 1,120 tokens $0.0336; 2K 1,680 $0.0504; 4K 3,780 $0.113; 8K 11,340 $0.3402); Batch half; Search $14 per 1,000 after the 5,000 a month shared by Gemini 3+ | |
+
+**Tool traces (live)**: `gemini-nano-banana-3` with `tools: [{googleSearch: {}}]` and `toolConfig.includeServerSideToolInvocations: true` answered 200 with the parts `toolCall` (`{"toolType": "GOOGLE_SEARCH_WEB", "args": {"queries": [3 queries]}, "id": "call_…"}`), `toolResponse` (`{"toolType": "GOOGLE_SEARCH_WEB", "response": {"search_suggestions": "<style>…"}}`, the Search Suggestions HTML) and then the image (`inlineData`), as on the Gemini 3/4 text models; `groundingMetadata.webSearchQueries` listed the same 3 queries; usage: 1,120 image tokens and 2,504 thought tokens. The same flag on `gemini-nano-banana-2.1` and `gemini-3.1-flash-image`: **400 `INVALID_ARGUMENT`** "Tool call context circulation is not enabled for models/<id>". Not tried: `gemini-3-pro-image`, and image search (`searchTypes.imageSearch`) with the flag on NB 3, so whether its image searches come as `GOOGLE_SEARCH_IMAGE` parts is not known.
+
+What the bot does: `gi` is Nano Banana 3 (`gi21` Nano Banana 2.1; `ogi` / `ogi21` the OpenRouter twins). Google's 1K by default (nothing sent) with the note naming 8K (`+size=8K`); `bg=auto|opaque|transparent` → `imageConfig.background` in capitals; Standard tier only (Flex and Priority have no price, so they are not offered); `+s` = web and image search with `includeServerSideToolInvocations`, as on the Gemini 3/4 text models: the search calls are shown where they ran, replayed with their signatures, and the fee counts their queries (exact, §12.4; NB 2.1, 3.1 Flash Image and 3 Pro Image get no flag); no `maxOutputTokens` for any image model; `imageConfig.task` not offered. Telegram stores photos as JPEG of at most 10 MB, 10,000 px of width plus height and a 1:20 ratio, so images beyond those limits or with transparent pixels go as files (every provider's images; `omni-bot/src/tg/upload.rs`).
+
+OpenRouter lists `google/gemini-nano-banana-3` (created 2026-12-08) on `google-ai-studio` and `google-vertex/global` at Google's prices (image output $30/M, web search $0.014), 131,072 / 65,536 tokens, input modalities text and image; `max_tokens` is among the supported parameters of the Vertex endpoint only ([endpoints][or-ep-nb3], fetched 2026-12-12).
+
+### 12.3 Gemini 4 cache writes from 2027-01-12
+
+- "Cache writes have no surcharge today." "Starting January 12, 2027, cache writes on all Gemini 4 models cost 1.25x your service tier's base input rate"; reads stay at 0.05×; "Without any request changes, eligible context is written to the cache with a 5-minute TTL at the 1.25x write rate." Batch is left out of the change ("continue to use free implicit caching with no cache-write charges for now"); Gemini 3 and older do not change ([caching][g-cache], [changelog][g-changelog] 2026-12-11).
+- **Not defined**: which tokens count as written ("eligible context"), and no usage field reports them (`usageMetadata` has only `cachedContentTokenCount`; live: no written-token field). Related rules: "Gemini 4 always processes at least the last 2,050 tokens of every request at the standard input rate"; "Gemini caches the full previous request only when the new turn adds at least 2,050 tokens"; implicit caching needs 4,096 input tokens.
+- The pricing page has no write rows; derived (1.25 × input): Carbon $5.00 (Flex $2.50, Priority $9.00), Neon $3.75 (Flex $1.875, Priority $6.75), Hydrogen $1.875 (Flex $0.9375, Priority $3.375).
+- Opt-out: `"cacheControl": {"mode": "OFF"}` ("disable new cache writes on a request to pay your service tier's base input rate (1.0x)"; reads still allowed). **Live: accepted, but no effect today** (a fresh prompt was still served from the cache on the 2nd and 3rd call), so the bot does not send it.
+- The bot's estimate (`google/pricing.rs`): from 2027-01-12 every input token not read from the cache counts as written (1.25×) when the request has at least 4,096 input tokens. An upper bound: if Google bills the trailing 2,050-token window at 1.0×, the estimate is high by a quarter of 2,050 input tokens per request (Carbon: about $0.002). The `/model` card states the rule.
+
+### 12.4 Search fees: cited and executed queries
+
+- [Search][g-search]: "Response metadata can omit queries that the model does not cite in the final answer", while billing counts "every unique non-empty search query the model runs, including uncited queries"; generateContent returns no billed total.
+- The bot counts the unique non-empty `args.queries` of the tools' own calls (`toolCall` parts `GOOGLE_SEARCH_WEB`, `GOOGLE_SEARCH_IMAGE`, `GOOGLE_MAPS`, returned with `includeServerSideToolInvocations` by the Gemini 3/4 text models and Nano Banana 3): the fee shown is exact. Without such parts (Nano Banana 2.1 and 3.1 Flash Image refuse the flag, §12.2; 3 Pro Image is not tried) it counts `webSearchQueries` + `imageSearchQueries`, a minimum, and says so: `+ at least 3 searches ≈$0.042`. Image queries in the metadata while no `GOOGLE_SEARCH_IMAGE` call came as a part (Nano Banana 3's image searches: not seen yet) are counted from the metadata, and the total is a minimum as well.
+
+### 12.5 Office documents on Gemini 4 and 3
+
+| Files | Gemini 4 | Gemini 3 and 2.5 |
+|---|---|---|
+| docx, dotx, odt, pptx | page / slide images at medium resolution (~560 tokens a page) | extracted text and embedded images |
+| doc, ppt, odp | page / slide images at medium resolution | page / slide images |
+| xlsx, xls | all sheets with values, formulas and sheet names | all sheets as CSV, values only |
+| ods | all sheets with values, formulas and sheet names | same |
+
+Resolutions `low` (~280 tokens a page), `medium` (default, ~560), `high` (~1,120), set per part ([documents][g-docs]; its examples use the IA's `processing` / `resolution`). **Live**: a one-page docx used 520 image tokens by default and **1,102 with per-part `mediaResolution: MEDIA_RESOLUTION_HIGH`** (accepted, answered right); page images only (no `contentLayers` text asked for). The bot sends `MEDIA_RESOLUTION_HIGH` with the documents and slides (docx, doc, dotx, odt, pptx, ppt, odp; not the spreadsheets) on Gemini 4, and on Gemini 3 as well, which takes per-part `mediaResolution` too (the bot sends it there with images, PDFs and video): the highest fidelity. Not tested on Gemini 3: that an Office part with `mediaResolution` is accepted, and what `HIGH` changes for its page images (doc, ppt, odp) and for the embedded images of docx, dotx, odt and pptx.
+
+### 12.6 Omni reference videos
+
+The [Omni guide][g-omni] (Limitations): reference videos "are only supported when generating a new video, not when editing or extending an existing video"; "Videos from 11 to 15 seconds support 1 reference video (up to 3 seconds long), while videos from 3 to 10 seconds support up to 3 reference videos (up to 3 seconds each)" (their audio is ignored); up to 6 reference images in every mode; length 3–15 s ("the model defaults to 10 seconds"); an edited input is at most 15 s; an extension adds 3–10 s a turn, up to 30 s in all; and "Referencing or reasoning across multiple videos is not supported." The bot refuses before sending: two or more videos (references) for a video over 10 s, more than 3, any longer than 3 s (MP4 / MOV length from `mvhd`), and any video in a reply to the model's own video (an edit or extension). A single video is left to the model (edit, extension or reference).
+
+### 12.7 Docs and live results that differ
+
+| Point | Docs | Live (2026-12-12) |
+|---|---|---|
+| NB 3 Flex / Priority | not supported (Standard and Batch prices only) | accepted and served; not offered (no price) |
+| NB 3 PDF input | not listed (text, image, video) | works |
+| NB 3 `maxOutputTokens` | "can cause incomplete or failed requests" | 400 (NB 2.1: accepted) |
+| NB 3 default format | `auto`: PNG for transparent results, else JPEG | an icon: PNG with alpha (as documented); 8K: JPEG |
+| NB 3 8K | 11,340 tokens, 8192×8192 at 1:1 | a 13.3 MB JPEG: over Telegram's 10 MB for photos |
+| `cacheControl: {mode: OFF}` | disables cache writes | accepted, no effect today |
+| Office on Gemini 4, `HIGH` | ~1,120 tokens a page against ~560 | 1,102 against 520 (a one-page docx) |
+| `includeServerSideToolInvocations` on the image models | "Gemini 4 and Gemini 3 models" (the image models not named) | NB 3: the search calls as parts; NB 2.1, 3.1 Flash Image: 400 "Tool call context circulation is not enabled" |
 
 ---
 
@@ -633,6 +715,8 @@ Google (fetched 2026-11-11; `.md` twins used):
 [g-36]: https://aistudio.google.com/docs/whats-new-gemini-3.6?generate-content=true
 [g-35]: https://aistudio.google.com/docs/whats-new-gemini-3.5?generate-content=true
 [g-m-flimg]: https://aistudio.google.com/docs/models/gemini-3.1-flash-lite-image
+[g-m-nb3]: https://aistudio.google.com/docs/models/gemini-nano-banana-3 (fetched 2026-12-12)
+[g-omni]: https://aistudio.google.com/docs/omni (fetched 2026-12-12)
 [pb-json]: https://protobuf.dev/programming-guides/json/
 [tg-voice]: https://core.telegram.org/bots/api#sendvoice
 [tg-audio]: https://core.telegram.org/bots/api#sendaudio
@@ -669,4 +753,5 @@ OpenRouter (docs `.md` twins and public JSON APIs, fetched 2026-11-11):
 [or-ep-argon]: https://openrouter.ai/api/v1/models/google/gemini-4-argon/endpoints
 [or-ep-pro]: https://openrouter.ai/api/v1/models/google/gemini-3.1-pro-preview/endpoints
 [or-iep-nb]: https://openrouter.ai/api/v1/images/models/google/gemini-nano-banana-2.1/endpoints
+[or-ep-nb3]: https://openrouter.ai/api/v1/models/google/gemini-nano-banana-3/endpoints (fetched 2026-12-12)
 [or-iep-pro]: https://openrouter.ai/api/v1/images/models/google/gemini-3-pro-image/endpoints
