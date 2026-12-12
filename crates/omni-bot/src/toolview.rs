@@ -5,7 +5,8 @@
 //! text, links and code blocks: search queries and the sources found, pages
 //! opened or searched, fetched URLs and their status, code and what it
 //! printed (stdout, stderr, exit code), files, errors, image-generation
-//! settings. A value no shape matches is shown as its JSON, and so is every
+//! settings, video reads (what part of the video, the frames and sound that
+//! came back). A value no shape matches is shown as its JSON, and so is every
 //! field a matched shape does not show, so nothing is lost. Only opaque
 //! blobs (encrypted content, favicons) are left out; `/dump` has everything.
 
@@ -231,6 +232,9 @@ fn strings(v: &Value) -> Vec<String> {
 // ---- inputs ----
 
 fn input(t: &ToolCall, v: &Value) -> Vec<RBlock> {
+    if let Some(b) = video(t, v, true) {
+        return b;
+    }
     match v {
         Value::String(s) if is_code_tool(&t.name) => vec![code(s, "python")],
         Value::String(s) if t.name.ends_with("_generation") => {
@@ -347,6 +351,9 @@ fn input_object(t: &ToolCall, o: &Map<String, Value>) -> Vec<RBlock> {
 // ---- outputs ----
 
 fn output(t: &ToolCall, v: &Value) -> Vec<RBlock> {
+    if let Some(b) = video(t, v, false) {
+        return b;
+    }
     match v {
         Value::Array(a) if !a.is_empty() && a.iter().all(is_source) => vec![sources(a)],
         Value::Array(a) if !a.is_empty() && a.iter().all(|x| x.get("type").is_some()) => {
@@ -716,6 +723,147 @@ fn output_object(t: &ToolCall, o: &Map<String, Value>) -> Vec<RBlock> {
     out
 }
 
+// ---- video reads ----
+
+/// A number without a needless fraction: `4`, `1.5`.
+/// Seconds and frame rates as people write them: at most two decimals, no
+/// trailing zeros (frames at 3 fps are 0.33 s apart, `3.6666666666666665` in JSON).
+fn num(v: f64) -> String {
+    let s = format!("{v:.2}");
+    s.trim_end_matches('0').trim_end_matches('.').to_string()
+}
+
+/// The type and size of a medium a video read returned, as the provider
+/// leaves its data URL: `data:image/png;base64,… (18734 bytes)`.
+fn medium(v: &Value) -> Option<(String, Option<u64>)> {
+    let s = v.as_str()?;
+    let mime = s.strip_prefix("data:")?.split([';', ',']).next()?.to_string();
+    let size = s.rsplit_once(" (").and_then(|(_, n)| n.strip_suffix(" bytes)")).and_then(|n| n.parse().ok());
+    Some((mime, size))
+}
+
+/// OpenAI's video reads (the `video_read` tool and its metadata calls): what
+/// part of the video was read and how, the video's properties, the frames
+/// and sound that came back (their data is not repeated: the model saw it).
+/// `None` for another tool or shape.
+fn video(t: &ToolCall, v: &Value, given: bool) -> Option<Vec<RBlock>> {
+    let o = v.as_object()?;
+    let mut f = Fields::new(o);
+    let mut lines = Vec::new();
+    match (t.name.as_str(), given) {
+        ("video_metadata", false) => {
+            let (w, h) = (o.get("width")?.as_u64()?, o.get("height")?.as_u64()?);
+            f.skip("width");
+            f.skip("height");
+            let mut l = vec![format!("🎞 {w}×{h}")];
+            if let Some(fps) = f.get("source_fps").and_then(Value::as_f64) {
+                l.push(format!("{} fps", num(fps)));
+            }
+            if let Some(d) = f.get("duration_seconds").and_then(Value::as_f64) {
+                l.push(format!("{} s", num(d)));
+            }
+            if let Some(a) = f.get("has_audio").and_then(Value::as_bool) {
+                l.push(if a { "with sound" } else { "no sound" }.to_string());
+            }
+            lines.push(l.join(" · "));
+        }
+        ("video_read", true) => {
+            let mut l = Vec::new();
+            match (f.get("start_seconds").and_then(Value::as_f64), f.get("end_seconds").and_then(Value::as_f64)) {
+                (Some(a), Some(b)) => l.push(format!("{}–{} s", num(a), num(b))),
+                (Some(a), None) => l.push(format!("from {} s", num(a))),
+                (None, Some(b)) => l.push(format!("until {} s", num(b))),
+                (None, None) => {}
+            }
+            let modalities = f.get("modalities").map(strings).unwrap_or_default();
+            // Frames: how many a second, at what size, of what part of the picture.
+            let frames = o.get("frames").and_then(Value::as_object);
+            let known = |m: &Map<String, Value>| m.keys().all(|k| matches!(k.as_str(), "fps" | "size" | "crop"));
+            if let Some(fr) = frames.filter(|m| known(m)) {
+                f.skip("frames");
+                let mut d = String::from("frames");
+                if let Some(fps) = fr.get("fps").and_then(Value::as_f64) {
+                    d.push_str(&format!(" at {} fps", num(fps)));
+                }
+                let dim = |x: &Value| Some((x.get("width")?.as_u64()?, x.get("height")?.as_u64()?));
+                if let Some((w, h)) = fr.get("size").and_then(dim) {
+                    d.push_str(&format!(", {w}×{h}"));
+                }
+                if let Some(c) = fr.get("crop") {
+                    let at = (c.get("x").and_then(Value::as_u64), c.get("y").and_then(Value::as_u64));
+                    match (dim(c), at) {
+                        (Some((w, h)), (Some(x), Some(y))) => d.push_str(&format!(", cropped to {w}×{h} at {x},{y}")),
+                        _ => d.push_str(&format!(", crop {c}")),
+                    }
+                }
+                l.push(d);
+            } else if modalities.iter().any(|m| m == "frames") {
+                l.push("frames".into());
+            }
+            if modalities.iter().any(|m| m == "audio") {
+                l.push("sound".into());
+            }
+            if l.is_empty() {
+                return None;
+            }
+            lines.push(format!("▶️ {}", l.join(" · ")));
+        }
+        ("video_read", false) => {
+            if let Some(Value::Array(frames)) = o.get("frames") {
+                let at: Vec<f64> = frames.iter().filter_map(|x| x.get("timestamp_seconds")?.as_f64()).collect();
+                let media: Vec<(String, Option<u64>)> =
+                    frames.iter().filter_map(|x| medium(x.get("image_url")?)).collect();
+                if at.len() != frames.len() || media.len() != frames.len() {
+                    return None;
+                }
+                f.skip("frames");
+                let mut l = format!("{} frame{}", frames.len(), if frames.len() == 1 { "" } else { "s" });
+                let mut types: Vec<&str> = media.iter().map(|(m, _)| m.as_str()).collect();
+                types.dedup();
+                let bytes: Option<u64> = media.iter().map(|(_, n)| *n).sum();
+                match bytes {
+                    Some(b) => l.push_str(&format!(" ({}, {})", types.join(", "), crate::compose::fmt_bytes(b))),
+                    None => l.push_str(&format!(" ({})", types.join(", "))),
+                }
+                match at.as_slice() {
+                    [] => {}
+                    [one] => l.push_str(&format!(" at {} s", num(*one))),
+                    many if many.len() <= 8 => {
+                        let list: Vec<String> = many.iter().map(|x| num(*x)).collect();
+                        l.push_str(&format!(" at {} s", list.join(", ")));
+                    }
+                    [first, .., last] => l.push_str(&format!(" from {} to {} s", num(*first), num(*last))),
+                }
+                lines.push(format!("🖼 {l}"));
+            }
+            if let Some(a) = o.get("audio").and_then(Value::as_object)
+                && a.keys().all(|k| matches!(k.as_str(), "audio_url" | "start_seconds"))
+            {
+                f.skip("audio");
+                let mut l = String::from("🔊 sound");
+                if let Some(s) = a.get("start_seconds").and_then(Value::as_f64) {
+                    l.push_str(&format!(" from {} s", num(s)));
+                }
+                match a.get("audio_url").and_then(medium) {
+                    Some((m, Some(b))) => l.push_str(&format!(" ({m}, {})", crate::compose::fmt_bytes(b))),
+                    Some((m, None)) => l.push_str(&format!(" ({m})")),
+                    None => {}
+                }
+                lines.push(l);
+            }
+            if lines.is_empty() {
+                return None;
+            }
+        }
+        _ => return None,
+    }
+    let mut out: Vec<RBlock> = lines.iter().map(|l| text(l)).collect();
+    if let Some(rest) = f.rest() {
+        out.extend(rest_blocks(&rest));
+    }
+    Some(out)
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -939,5 +1087,61 @@ mod tests {
             json!({"search_suggestions": "<style>\n.chip {}\n</style>\n<div class=\"container\">\n<a class=\"chip\" href=\"https://www.google.com/search?q=rust+version&amp;client=app-vertex-grounding\">rust version</a>\n</div>"}),
         );
         assert_eq!(shown(&blocks(&html)), "🔎 rust version\nGoogle Search: rust version\n");
+    }
+
+    #[test]
+    fn video_reads() {
+        // OpenAI's metadata call: the video's properties.
+        let meta = call(
+            "video_metadata",
+            json!({"file_id": "file-abc"}),
+            json!({"duration_seconds": 4.0, "has_audio": true, "height": 360, "source_fps": 24.0, "width": 640}),
+        );
+        assert_eq!(shown(&blocks(&meta)), "file_id: file-abc\n🎞 640×360 · 24 fps · 4 s · with sound\n");
+        // A read: what part and how, then the frames and the sound that came back (not their data).
+        let frames: Vec<Value> = (0..4)
+            .map(|i| json!({"image_url": "data:image/png;base64,… (18000 bytes)", "timestamp_seconds": f64::from(i)}))
+            .collect();
+        let read = call(
+            "video_read",
+            json!({"compression": 0.05, "end_seconds": 4.0, "file_id": "file-abc", "modalities": ["frames", "audio"],
+                "frames": {"fps": 1.0, "size": {"height": 180, "width": 320}}, "start_seconds": 0.0}),
+            json!({"audio": {"audio_url": "data:audio/pcm;base64,… (192000 bytes)", "start_seconds": 0.0}, "frames": frames}),
+        );
+        assert_eq!(
+            shown(&blocks(&read)),
+            "▶️ 0–4 s · frames at 1 fps, 320×180 · sound\ncompression: 0.05 · file_id: file-abc\n\
+             🖼 4 frames (image/png, 70.3 KB) at 0, 1, 2, 3 s\n🔊 sound from 0 s (audio/pcm, 187.5 KB)\n"
+        );
+        // A long read, a crop; a diagnostic instead of media is shown as it is.
+        let many: Vec<Value> = (0..30)
+            .map(|i| json!({"image_url": "data:image/jpeg;base64,… (1000 bytes)", "timestamp_seconds": f64::from(i) / 2.0}))
+            .collect();
+        let read = call(
+            "video_read",
+            json!({"start_seconds": 0.0, "end_seconds": 15.0, "modalities": ["frames"],
+                "frames": {"fps": 2.0, "crop": {"x": 10, "y": 20, "width": 100, "height": 50}}}),
+            json!({"frames": many}),
+        );
+        assert_eq!(
+            shown(&blocks(&read)),
+            "▶️ 0–15 s · frames at 2 fps, cropped to 100×50 at 10,20\n🖼 30 frames (image/jpeg, 29.3 KB) from 0 to 14.5 s\n"
+        );
+        // Frames a third of a second apart (live: `3.6666666666666665`): two decimals at most.
+        let thirds: Vec<Value> = (0..12)
+            .map(|i| json!({"image_url": "data:image/png;base64,… (1000 bytes)", "timestamp_seconds": f64::from(i) / 3.0}))
+            .collect();
+        let read = call("video_read", json!({"frames": {"fps": 3.0}}), json!({"frames": thirds}));
+        assert!(
+            shown(&blocks(&read)).contains("🖼 12 frames (image/png, 11.7 KB) from 0 to 3.67 s\n"),
+            "{}",
+            shown(&blocks(&read))
+        );
+        let failed = call(
+            "video_read",
+            json!({"start_seconds": 0.0, "end_seconds": 600.0, "modalities": ["frames"]}),
+            json!("The interval is too long; read a shorter one."),
+        );
+        assert_eq!(shown(&blocks(&failed)), "▶️ 0–600 s · frames\nThe interval is too long; read a shorter one.\n");
     }
 }

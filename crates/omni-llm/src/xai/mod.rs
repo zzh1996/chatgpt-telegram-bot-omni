@@ -268,7 +268,7 @@ impl Xai {
             }));
         }
 
-        let inputs = wire::Inputs { platform: Platform::Xai, model, image_detail: "high" };
+        let inputs = wire::Inputs { platform: Platform::Xai, model, image_detail: "high", audio: false, video: false };
         let conv = wire::convert_history(input.history, &inputs, blobs).await?;
         let mut body = json!({"model": model, "input": conv.input, "stream": true, "store": false});
         let src = |by_user: bool| if by_user { "option" } else { "default" };

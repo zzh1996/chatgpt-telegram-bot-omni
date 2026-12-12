@@ -959,6 +959,13 @@ impl EventSink for Sink<'_> {
                 self.publish_full();
                 return;
             }
+            StreamEvent::Stash { data, mime } => {
+                // Media the answer's native payload refers to by hash, sent again in later turns.
+                if let Err(e) = self.app.blobs.put_sync(data, mime) {
+                    warn!(error = %e, "failed to store the media of a native payload");
+                }
+                return;
+            }
             StreamEvent::Meta { upstream_id: Some(id), .. }
                 if self.lookup_costs && self.registered.as_ref() != Some(id) =>
             {

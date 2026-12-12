@@ -12,7 +12,9 @@
 //!   (`openapi.json`); OpenAI shows the model only the text of other models' answers; send it the file as an attachment (its own
 //!   `image_generation_call` items replay only with the model's own turns).
 //!   What is not sent is said in a warning. User parts become `input_text` /
-//!   `input_image` / `input_file` per what each API takes.
+//!   `input_image` / `input_file` per what each API takes; on OpenAI's
+//!   GPT-6.3 Astra also `input_audio` and `input_video_reference` (videos and
+//!   audio too large to inline are uploaded first: [`super::video`]).
 //! - Stream: OpenRouter's Responses parser ([`responses::EventParser`], the
 //!   same OpenAI event format) wrapped with what the direct APIs add: search
 //!   sources and results and code outputs on tool calls, usage normalized
@@ -78,6 +80,10 @@ pub(crate) struct Inputs<'a> {
     pub model: &'a str,
     /// `detail` of every `input_image` (the highest the model documents).
     pub image_detail: &'static str,
+    /// Takes audio (`input_audio`; OpenAI's GPT-6.3 Astra).
+    pub audio: bool,
+    /// Watches videos with the hosted `video_read` tool (OpenAI's GPT-6.3 Astra).
+    pub video: bool,
 }
 
 /// The converted conversation.
@@ -94,6 +100,14 @@ pub(crate) struct Converted {
     /// The response id of the latest turn replayed natively (OpenAI's prompt
     /// cache diagnostics compare the request with it).
     pub last_response_id: Option<String>,
+    /// Files to upload before the request is sent (videos, audio too large to
+    /// inline): their content items carry a pending id until then.
+    pub uploads: Vec<super::video::Upload>,
+    /// `input_video_reference` items (the request needs the `video_read` tool).
+    pub videos: usize,
+    /// Decoded bytes of the soundtracks of earlier video reads replayed, which
+    /// OpenAI counts toward its audio limit per request.
+    pub soundtrack_bytes: u64,
 }
 
 /// The conversation as Responses `input` items.
@@ -118,7 +132,8 @@ pub(crate) async fn convert_history(
                     && n.model == inp.model
                     && let Some(items) = n.payload.get("output").and_then(Value::as_array)
                 {
-                    c.input.extend(items.iter().cloned());
+                    // With the media of video reads the bot keeps in its blob store put back.
+                    c.input.extend(super::video::restore(items, blobs, &mut c.soundtrack_bytes).await?);
                     if let Some(id) = n.payload.get("id").and_then(Value::as_str) {
                         c.last_response_id = Some(id.to_string());
                     }
@@ -287,18 +302,12 @@ async fn user_part(
                     content.push(image(blob, Some(&name), None, inp, blobs).await?);
                     c.images += 1;
                 }
-                MediaClass::Audio => {
-                    return Err(LlmError::request(format!(
-                        "`{model}` does not take audio via {via} ({name}, {}): the Responses API has no audio input",
-                        blob.mime
-                    )));
+                MediaClass::Audio if inp.audio => {
+                    content.push(audio(blob, &name, filename.as_deref(), inp, blobs, c).await?);
                 }
-                MediaClass::Video => {
-                    return Err(LlmError::request(format!(
-                        "`{model}` does not take video via {via} ({name}, {}): the Responses API has no video input",
-                        blob.mime
-                    )));
-                }
+                MediaClass::Video if inp.video => content.push(video(blob, &name, inp, c)?),
+                MediaClass::Audio => return Err(no_media(inp, "audio", &name, &blob.mime)),
+                MediaClass::Video => return Err(no_media(inp, "video", &name, &blob.mime)),
                 class => match inp.platform {
                     Platform::OpenAi => {
                         openai_file(blob, &name, filename.as_deref(), class, inp, blobs, content, c).await?
@@ -322,12 +331,122 @@ fn base_mime(mime: &str) -> String {
     mime.split(';').next().unwrap_or("").trim().to_ascii_lowercase()
 }
 
-/// A name for a file Telegram gave none (xAI requires one with inline data).
+/// Audio or video the model does not take; on OpenAI, which of its models do.
+fn no_media(inp: &Inputs<'_>, what: &str, name: &str, mime: &str) -> LlmError {
+    let why = match inp.platform {
+        Platform::OpenAi => {
+            let takers: Vec<String> = super::MODELS
+                .iter()
+                .filter(|s| if what == "audio" { s.audio } else { s.video })
+                .map(|s| format!("`{}`", s.id))
+                .collect();
+            match takers.len() {
+                0 => format!("no OpenAI model takes {what}"),
+                1 => format!("{} does", takers[0]),
+                _ => format!("{} do", takers.join(", ")),
+            }
+        }
+        Platform::Xai => format!("xAI's Responses API has no {what} input"),
+    };
+    LlmError::request(format!(
+        "`{}` does not take {what} via {} ({name}, {mime}): {why}",
+        inp.model,
+        inp.platform.name()
+    ))
+}
+
+/// Inline audio: "50 MiB for an inline data URL, including its prefix and
+/// base64 encoding" (audio understanding guide, "Formats and limits").
+const AUDIO_URL_MAX: u64 = 50 * 1024 * 1024;
+
+/// Uploaded audio: "100 MiB for an uploaded file" (same section).
+const AUDIO_FILE_MAX: u64 = 100 * 1024 * 1024;
+
+/// The audio formats OpenAI takes, as the media types its guide names for
+/// them ("Formats and limits": WAV, MP3, M4A, WebM, OGG); other names of the
+/// same formats, or the file's extension, map to them. Raw PCM needs its
+/// sample rate, which a file does not carry: not taken, nor are formats the
+/// guide does not list (FLAC, AAC).
+fn openai_audio_mime(mime: &str, filename: Option<&str>) -> Option<&'static str> {
+    let ext = filename.and_then(|f| f.rsplit_once('.')).map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
+    Some(match (base_mime(mime).as_str(), ext.as_str()) {
+        ("audio/wav" | "audio/x-wav" | "audio/wave" | "audio/vnd.wave", _) | (_, "wav") => "audio/wav",
+        ("audio/mpeg" | "audio/mp3" | "audio/mpeg3" | "audio/x-mpeg" | "audio/x-mp3", _) | (_, "mp3") => "audio/mpeg",
+        ("audio/mp4" | "audio/m4a" | "audio/x-m4a", _) | (_, "m4a") => "audio/mp4",
+        ("audio/webm", _) | (_, "webm" | "weba") => "audio/webm",
+        // Telegram's voice notes are Opus in Ogg, and so are `.opus` files.
+        ("audio/ogg" | "audio/opus" | "audio/x-opus+ogg", _) | (_, "ogg" | "oga" | "opus") => "audio/ogg",
+        _ => return None,
+    })
+}
+
+/// An `input_audio` (OpenAI): inline as a data URL of the type OpenAI names
+/// for its format (live 2026-12-12: a voice note as `audio/ogg` needs no
+/// `format`); too large for that, uploaded and referenced by file id.
+async fn audio(
+    blob: &BlobRef,
+    name: &str,
+    filename: Option<&str>,
+    inp: &Inputs<'_>,
+    blobs: &dyn BlobLoader,
+    c: &mut Converted,
+) -> Result<Value, LlmError> {
+    let Some(mime) = openai_audio_mime(&blob.mime, filename) else {
+        return Err(LlmError::request(format!(
+            "`{}` does not take this audio via OpenAI ({name}, {}): WAV, MP3, M4A, WebM or OGG only",
+            inp.model, blob.mime
+        )));
+    };
+    let url = format!("data:{mime};base64,").len() as u64 + blob.size.div_ceil(3) * 4;
+    if url <= AUDIO_URL_MAX {
+        let bytes = provider::load(blobs, blob).await?;
+        return Ok(json!({"type": "input_audio", "audio_url": provider::data_url(mime, &bytes)}));
+    }
+    if blob.size > AUDIO_FILE_MAX {
+        return Err(LlmError::request(format!(
+            "`{}` does not take audio files over 100 MiB via OpenAI ({name}, {} bytes)",
+            inp.model, blob.size
+        )));
+    }
+    let upload = super::video::Upload { blob: blob.clone(), filename: name.to_string(), mime: mime.to_string() };
+    let item = json!({"type": "input_audio", "file_id": upload.pending_id()});
+    c.uploads.push(upload);
+    Ok(item)
+}
+
+/// An `input_video_reference` read by the hosted `video_read` tool (OpenAI):
+/// the video is uploaded before the request is sent.
+fn video(blob: &BlobRef, name: &str, inp: &Inputs<'_>, c: &mut Converted) -> Result<Value, LlmError> {
+    if blob.size > super::video::FILE_MAX {
+        return Err(LlmError::request(format!(
+            "`{}` does not take videos over 512 MB via OpenAI ({name}, {} bytes: the Files API's limit)",
+            inp.model, blob.size
+        )));
+    }
+    let upload = super::video::Upload { blob: blob.clone(), filename: name.to_string(), mime: base_mime(&blob.mime) };
+    let item = json!({"type": "input_video_reference", "execution": "server", "file_id": upload.pending_id()});
+    c.uploads.push(upload);
+    c.videos += 1;
+    Ok(item)
+}
+
+/// A name for a file Telegram gave none (xAI requires one with inline data;
+/// OpenAI's Files API gets videos with their type's extension).
 fn default_name(mime: &str) -> String {
-    match base_mime(mime).as_str() {
+    let mime = base_mime(mime);
+    match mime.as_str() {
         "application/pdf" => "file.pdf".into(),
         "text/plain" => "file.txt".into(),
-        _ => "file".into(),
+        "video/quicktime" => "video.mov".into(),
+        "video/x-matroska" => "video.mkv".into(),
+        "audio/mpeg" => "audio.mp3".into(),
+        "audio/mp4" | "audio/x-m4a" => "audio.m4a".into(),
+        m => match m.split_once('/') {
+            Some((kind @ ("video" | "audio"), sub)) if sub.chars().all(|c| c.is_ascii_alphanumeric()) => {
+                format!("{kind}.{sub}")
+            }
+            _ => "file".into(),
+        },
     }
 }
 
@@ -872,7 +991,23 @@ pub(crate) fn tool_call(item: &Value) -> Option<ToolCall> {
     let ty = item.get("type").and_then(Value::as_str)?;
     let field = |k: &str| item.get(k).filter(|v| !v.is_null()).cloned();
     let named = |default: &str| item.get("name").and_then(Value::as_str).unwrap_or(default).to_string();
+    // Video reads (OpenAI's `video_read` tool): a call and its result are two
+    // items with the same `call_id`, shown as one call.
+    let mut id = item.get("id");
     let (name, input, output) = match ty {
+        "video_metadata_call" | "video_read_call" => {
+            id = item.get("call_id").or(id);
+            let mut args = item.as_object().cloned().unwrap_or_default();
+            for k in ["id", "type", "status", "call_id", "execution"] {
+                args.remove(k);
+            }
+            args.retain(|_, v| !v.is_null());
+            (ty.trim_end_matches("_call").to_string(), (!args.is_empty()).then_some(Value::Object(args)), None)
+        }
+        "video_metadata_call_output" | "video_read_call_output" => {
+            id = item.get("call_id").or(id);
+            (ty.trim_end_matches("_call_output").to_string(), None, field("output").map(without_data_urls))
+        }
         "web_search_call" => {
             // What the search returned is the call's result: every source consulted
             // (`include: web_search_call.action.sources`) and the image results
@@ -908,12 +1043,30 @@ pub(crate) fn tool_call(item: &Value) -> Option<ToolCall> {
         _ => return None,
     };
     Some(ToolCall {
-        id: item.get("id").and_then(Value::as_str).map(str::to_string),
+        id: id.and_then(Value::as_str).map(str::to_string),
         name,
         status: item.get("status").and_then(Value::as_str).map(str::to_string),
         input,
         output,
     })
+}
+
+/// A video read's result for display: its frames and soundtrack (data URLs)
+/// become their type and size, `data:image/png;base64,… (18734 bytes)`; the
+/// model saw them, the reader gets what was read.
+fn without_data_urls(v: Value) -> Value {
+    match v {
+        Value::String(s) if s.starts_with("data:") && s.len() > 256 => match s.split_once(',') {
+            Some((head, data)) => {
+                let pad = data.bytes().rev().take_while(|b| *b == b'=').count();
+                Value::String(format!("{head},… ({} bytes)", (data.len() / 4 * 3).saturating_sub(pad)))
+            }
+            None => Value::String(s),
+        },
+        Value::Array(a) => Value::Array(a.into_iter().map(without_data_urls).collect()),
+        Value::Object(o) => Value::Object(o.into_iter().map(|(k, x)| (k, without_data_urls(x))).collect()),
+        other => other,
+    }
 }
 
 /// Code outputs for display: images given as data URLs are shown as images
@@ -1632,7 +1785,18 @@ pub(crate) mod tests {
     }
 
     fn inputs(platform: Platform) -> Inputs<'static> {
-        Inputs { platform, model: "m-1", image_detail: "high" }
+        Inputs { platform, model: "m-1", image_detail: "high", audio: false, video: false }
+    }
+
+    /// GPT-6.3 Astra's: audio and video too.
+    fn hearing() -> Inputs<'static> {
+        Inputs {
+            platform: Platform::OpenAi,
+            model: "gpt-6.3-astra",
+            image_detail: "original",
+            audio: true,
+            video: true,
+        }
     }
 
     fn price_none(_: &str, _: &Value, _: &Usage) -> Option<f64> {
@@ -1746,14 +1910,25 @@ pub(crate) mod tests {
         let loc = Part::Location { latitude: 1.0, longitude: 2.0, accuracy_m: None, title: None, address: None };
         let yt =
             Part::RemoteMedia { url: "https://youtu.be/x".into(), kind: omni_core::content::RemoteMediaKind::YouTube };
-        let blobs = MemBlobs(vec![ogg.1, mp4.1, zip.1, heic.1, webp.1.clone(), gif.1, docx.1.clone()]);
+        let blobs = MemBlobs(vec![ogg.1, mp4.1.clone(), zip.1, heic.1, webp.1.clone(), gif.1, docx.1.clone()]);
         let err = |p: Part, platform: Platform| {
             let h = vec![user(vec![p])];
             let blobs = &blobs;
             async move { convert_history(&h, &inputs(platform), blobs).await.unwrap_err().message }
         };
-        assert!(err(ogg.0, Platform::OpenAi).await.contains("does not take audio via OpenAI (voice.ogg, audio/ogg)"));
-        assert!(err(mp4.0, Platform::Xai).await.contains("does not take video via xAI"));
+        // Audio and video where the model does not take them: which of OpenAI's models do.
+        assert_eq!(
+            err(ogg.0, Platform::OpenAi).await,
+            "`m-1` does not take audio via OpenAI (voice.ogg, audio/ogg): `gpt-6.3-astra` does"
+        );
+        assert_eq!(
+            err(mp4.0.clone(), Platform::OpenAi).await,
+            "`m-1` does not take video via OpenAI (v.mp4, video/mp4): `gpt-6.3-astra` does"
+        );
+        assert_eq!(
+            err(mp4.0, Platform::Xai).await,
+            "`m-1` does not take video via xAI (v.mp4, video/mp4): xAI's Responses API has no video input"
+        );
         assert!(err(zip.0.clone(), Platform::OpenAi).await.contains("does not take application/zip files via OpenAI"));
         assert!(err(heic.0, Platform::OpenAi).await.contains("PNG, JPEG, WEBP or non-animated GIF only"));
         assert!(err(gif.0, Platform::Xai).await.contains("JPEG, PNG, WebP or ICO only"));
@@ -1792,6 +1967,86 @@ pub(crate) mod tests {
                 .message
                 .contains("PNG, JPEG, WEBP or non-animated GIF only")
         );
+    }
+
+    #[tokio::test]
+    async fn audio_goes_inline_in_the_type_openai_names() {
+        let voice = file("voice.ogg", "audio/ogg", b"OggS voice");
+        let mp3 = file("song.mp3", "audio/mp3", b"ID3 song");
+        let m4a = file("memo.m4a", "audio/x-m4a", b"....ftypM4A ");
+        let wav = file("take.wav", "audio/x-wav", b"RIFF....WAVE");
+        let opus = file("note.opus", "application/octet-stream", b"OggS opus");
+        let flac = file("hifi.flac", "audio/flac", b"fLaC");
+        let blobs = MemBlobs(vec![voice.1, mp3.1, m4a.1, wav.1, opus.1, flac.1]);
+        let h = vec![user(vec![voice.0, mp3.0, m4a.0, wav.0, Part::text("what is said?")])];
+        let c = convert_history(&h, &hearing(), &blobs).await.unwrap();
+        let content = c.input[0]["content"].as_array().unwrap();
+        let url = |i: usize| content[i]["audio_url"].as_str().unwrap().split_once(',').unwrap().0.to_string();
+        assert_eq!(
+            content[0],
+            json!({"type": "input_audio", "audio_url": provider::data_url("audio/ogg", b"OggS voice")})
+        );
+        assert_eq!(
+            [url(1), url(2), url(3)],
+            ["data:audio/mpeg;base64", "data:audio/mp4;base64", "data:audio/wav;base64"].map(String::from)
+        );
+        assert_eq!(content[4], json!({"type": "input_text", "text": "what is said?"}));
+        assert!(c.uploads.is_empty() && c.videos == 0);
+        // `.opus` files are Ogg; an `.m4a` file labelled AAC is M4A; FLAC and raw AAC are not formats OpenAI lists.
+        assert_eq!(openai_audio_mime("application/octet-stream", Some("note.opus")), Some("audio/ogg"));
+        assert_eq!(openai_audio_mime("audio/aac", Some("x.m4a")), Some("audio/mp4"));
+        assert_eq!(openai_audio_mime("audio/aac", Some("x.aac")), None);
+        let e = convert_history(&[user(vec![flac.0])], &hearing(), &blobs).await.unwrap_err();
+        assert_eq!(
+            e.message,
+            "`gpt-6.3-astra` does not take this audio via OpenAI (hifi.flac, audio/flac): WAV, MP3, M4A, WebM or OGG only"
+        );
+        // Too large for a 50 MiB data URL: uploaded instead; over 100 MiB: refused.
+        let big = |size: u64| {
+            let b = BlobRef { sha256: "a".repeat(64), size, mime: "audio/wav".into() };
+            Part::File { blob: b, filename: Some("long.wav".into()), generated: false }
+        };
+        let c = convert_history(&[user(vec![big(40 * 1024 * 1024)])], &hearing(), &blobs).await.unwrap();
+        assert_eq!(
+            c.input[0]["content"][0],
+            json!({"type": "input_audio", "file_id": format!("omni-upload:{}", "a".repeat(64))})
+        );
+        assert_eq!(
+            (c.uploads.len(), c.uploads[0].mime.as_str(), c.uploads[0].filename.as_str()),
+            (1, "audio/wav", "long.wav")
+        );
+        let e = convert_history(&[user(vec![big(101 * 1024 * 1024)])], &hearing(), &blobs).await.unwrap_err();
+        assert!(e.message.contains("does not take audio files over 100 MiB via OpenAI (long.wav"), "{}", e.message);
+    }
+
+    #[tokio::test]
+    async fn videos_are_referenced_for_upload() {
+        let (clip, b) = file("clip.mp4", "video/mp4", b"....ftypmp42");
+        let note = {
+            let b = BlobRef::for_bytes(b"\x1aE\xdf\xa3", "video/webm");
+            Part::File { blob: b, filename: None, generated: false }
+        };
+        let h = vec![user(vec![clip, note, Part::text("what happens?")])];
+        let c = convert_history(&h, &hearing(), &MemBlobs(vec![b])).await.unwrap();
+        let content = c.input[0]["content"].as_array().unwrap();
+        assert_eq!(content[0]["type"], "input_video_reference");
+        assert_eq!(content[0]["execution"], "server");
+        assert_eq!(content[0]["file_id"], c.uploads[0].pending_id());
+        assert_eq!(content[2], json!({"type": "input_text", "text": "what happens?"}));
+        assert_eq!(c.videos, 2);
+        // Uploaded with their names, or one with their type's extension.
+        let names: Vec<(&str, &str)> = c.uploads.iter().map(|u| (u.filename.as_str(), u.mime.as_str())).collect();
+        assert_eq!(names, [("clip.mp4", "video/mp4"), ("video.webm", "video/webm")]);
+        // Not read before it is needed: uploads load the bytes.
+        let huge = BlobRef { sha256: "b".repeat(64), size: 600_000_000, mime: "video/mp4".into() };
+        let e = convert_history(
+            &[user(vec![Part::File { blob: huge, filename: Some("film.mp4".into()), generated: false }])],
+            &hearing(),
+            &MemBlobs(vec![]),
+        )
+        .await
+        .unwrap_err();
+        assert!(e.message.contains("does not take videos over 512 MB via OpenAI (film.mp4"), "{}", e.message);
     }
 
     #[tokio::test]

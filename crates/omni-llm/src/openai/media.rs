@@ -348,7 +348,8 @@ pub(crate) mod tests {
     use crate::openai::wire::tests::{MemBlobs, file, photo, user};
     use omni_core::Origin;
 
-    /// The requests a test server got: `METHOD path`, authorization, JSON body.
+    /// The requests a test server got: `METHOD path`, authorization, JSON body
+    /// (another body as a string, e.g. a multipart upload).
     pub(crate) type Requests = std::sync::Arc<std::sync::Mutex<Vec<(String, Option<String>, Value)>>>;
 
     /// A local HTTP server answering requests in order, one per connection
@@ -389,7 +390,15 @@ pub(crate) mod tests {
                             buf.extend_from_slice(&tmp[..n]);
                         }
                         let end = (pos + 4 + len).min(buf.len());
-                        break (head, serde_json::from_slice(&buf[pos + 4..end]).unwrap_or(Value::Null));
+                        let raw = &buf[pos + 4..end];
+                        let body = serde_json::from_slice(raw).unwrap_or_else(|_| {
+                            if raw.is_empty() {
+                                Value::Null
+                            } else {
+                                Value::String(String::from_utf8_lossy(raw).into_owned())
+                            }
+                        });
+                        break (head, body);
                     }
                 };
                 let first = head.lines().next().unwrap_or("");

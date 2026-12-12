@@ -53,8 +53,12 @@
 //! - `safety_identifier` = the hashed user, `prompt_cache_key` = the
 //!   conversation, `stream_options.include_obfuscation: false`.
 //! - Files: `input_file` takes PDFs, documents, presentations, spreadsheets
-//!   and ~100 text/code types natively; other text files are inlined (D6);
-//!   audio and video are errors (the Responses API has no such input).
+//!   and ~100 text/code types natively; other text files are inlined (D6).
+//!   Audio and video only on the models that take them (GPT-6.3 Astra; an
+//!   error elsewhere): audio as `input_audio` (a data URL, or uploaded when
+//!   too large to inline), a video uploaded to the Files API and watched by
+//!   the hosted `video_read` tool, whose reads replay in later turns
+//!   ([`video`]).
 //! - What responses report about their input: earlier reasoning OpenAI
 //!   withheld from the model (`input_transformations`) for any reason but
 //!   `turn_boundary` is a notice. From GPT-6.2 on OpenAI also withholds the
@@ -70,6 +74,7 @@ pub(crate) mod media;
 pub(crate) mod recover;
 #[cfg(test)]
 mod stream_tests;
+pub(crate) mod video;
 pub(crate) mod wire;
 
 use omni_core::Usage;
@@ -142,6 +147,13 @@ pub struct ModelSpec {
     /// and request-level tools (GPT-6.2 on), without saying so when `store:
     /// true`: the bot says it ahead ([`withheld_ahead`]).
     pub reuse_checks: bool,
+    /// Takes audio (`input_audio`: voice notes and audio files). "Only GPT-6.3
+    /// Astra supports audio understanding"; GPT-6.2 Sol answers 400 "Audio
+    /// input is not supported by this model." (live 2026-12-12).
+    pub audio: bool,
+    /// Watches videos: the hosted `video_read` tool reads an uploaded video's
+    /// frames and soundtrack ([`video`]; GPT-6.3 Astra only).
+    pub video: bool,
 }
 
 const MAX_TO_LOW: &[&str] = &["max", "xhigh", "high", "medium", "low"];
@@ -173,6 +185,8 @@ const BASE: ModelSpec = ModelSpec {
     ultrafast_from: None,
     cache_diagnostics: true,
     reuse_checks: false,
+    audio: false,
+    video: false,
 };
 
 /// 2027-03-01T00:00 Pacific (08:00 UTC): GPT-6.2's Ultrafast promotion ends
@@ -207,7 +221,7 @@ pub const MODELS: &[ModelSpec] = &[
         cache_diagnostics: false,
         ..BASE
     },
-    // No `none` or `minimal` effort, no Flex, no Ultrafast (all 400, live 2026-12-12).
+    // No `none` or `minimal` effort, no Flex, no Ultrafast (all 400, live 2026-12-12); audio and video input.
     ModelSpec {
         id: "gpt-6.3-astra",
         efforts: Some(MAX_TO_LOW),
@@ -215,6 +229,8 @@ pub const MODELS: &[ModelSpec] = &[
         price: price(8.0, 0.4, Some(10.0), 40.0),
         flex: false,
         reuse_checks: true,
+        audio: true,
+        video: true,
         ..BASE
     },
     // No `none` effort, no Flex; Ultrafast 3× until March 1, 2027 (Pacific), 6× from then.
@@ -459,12 +475,14 @@ pub struct OpenAi {
     http: reqwest::Client,
     /// How a broken stream's stored response is polled.
     recovery: recover::Backoff,
+    /// Files uploaded for videos and large audio (see [`video`]).
+    uploads: video::Uploads,
 }
 
 impl OpenAi {
     pub fn new(cfg: DirectConfig) -> anyhow::Result<Self> {
         let http = cfg.http()?;
-        Ok(Self { cfg, http, recovery: recover::Backoff::DEFAULT })
+        Ok(Self { cfg, http, recovery: recover::Backoff::DEFAULT, uploads: Default::default() })
     }
 
     async fn build(
@@ -516,8 +534,28 @@ impl OpenAi {
         }
 
         let image_detail = spec.map_or("high", |s| s.image_detail);
-        let inputs = wire::Inputs { platform: Platform::OpenAi, model, image_detail };
-        let conv = wire::convert_history(input.history, &inputs, blobs).await?;
+        let inputs = wire::Inputs {
+            platform: Platform::OpenAi,
+            model,
+            image_detail,
+            audio: spec.is_some_and(|s| s.audio),
+            video: spec.is_some_and(|s| s.video),
+        };
+        let mut conv = wire::convert_history(input.history, &inputs, blobs).await?;
+        // The soundtracks of earlier video reads alone exceed what OpenAI takes (`audio_too_large`).
+        if conv.soundtrack_bytes > video::AUDIO_PER_REQUEST {
+            return Err(LlmError::request(format!(
+                "the earlier video reads of this conversation hold {:.1} MiB of soundtrack, more than the 64 MiB of \
+                 decoded audio OpenAI takes in one request: start a new conversation",
+                conv.soundtrack_bytes as f64 / 1_048_576.0
+            )));
+        }
+        // Videos and audio too large to inline go up to the Files API first.
+        if !conv.uploads.is_empty() {
+            let files =
+                self.uploads.resolve(&conv.uploads, input.history, &self.http, &self.cfg, blobs, video::now()).await?;
+            files.apply(&mut conv.input);
+        }
         let mut body = json!({
             "model": model,
             "input": conv.input,
@@ -614,6 +652,12 @@ impl OpenAi {
         }
         if req.tools.contains(&Tool::Code) {
             notes.extend(crate::provider::code_files_note(input.history));
+        }
+        // A video in the conversation: the hosted reads that watch it (input-token rates, no fee per read).
+        if conv.videos > 0 {
+            let tool = json!({"type": "video_read", "execution": "server"});
+            applied.push(Applied { source: "default".into(), patch: json!({"tools": [tool]}) });
+            tools.push(tool);
         }
         if !tools.is_empty() {
             body["tools"] = json!(tools);
@@ -737,10 +781,16 @@ impl Provider for OpenAi {
             recovery: Some(&self.recovery),
         };
         let (result, outcome) = wire::stream(&run, &WIRE, p, sink, observer, cancel).await;
-        // What OpenAI checks before it reuses this answer's reasoning (see `withheld_ahead`).
         let result = result.map(|mut payload| {
             if payload.is_object() {
+                // What OpenAI checks before it reuses this answer's reasoning (see `withheld_ahead`).
                 payload["made_with"] = made_with(&p.body);
+                // The files the request named: later requests name the same ones.
+                if let Some(files) = self.uploads.used_in(&p.body) {
+                    payload["uploads"] = files;
+                }
+                // The frames and soundtracks of video reads go to the blob store.
+                video::stash(&mut payload, sink);
             }
             payload
         });
@@ -840,7 +890,26 @@ fn chat_card(s: &'static ModelSpec) -> crate::card::ModelCard {
         "PDFs (detail high), Office documents, spreadsheets and about 100 text and code types natively; \
          other text files inline",
     );
-    c.row(INPUT, "audio, video", "not taken");
+    if s.audio {
+        c.row(
+            INPUT,
+            "audio",
+            "WAV, MP3, M4A, WebM and OGG (voice notes too), up to 20 minutes each: inline up to 50 MiB, larger files \
+             up to 100 MiB uploaded; 64 MiB of decoded audio per request, earlier turns included",
+        );
+    }
+    if s.video {
+        c.row(
+            INPUT,
+            "video",
+            "uploaded to OpenAI's Files API (kept 30 days) and watched by the hosted video_read tool (sent with \
+             it): the model reads the frames and soundtrack it needs; earlier reads are replayed",
+        );
+    }
+    let not_taken: Vec<&str> = [("audio", s.audio), ("video", s.video)].iter().filter(|m| !m.1).map(|m| m.0).collect();
+    if !not_taken.is_empty() {
+        c.row(INPUT, not_taken.join(", "), "not taken");
+    }
     let p = s.price;
     c.row(PRICE, "input", usd_m(p.input));
     if p.cached < p.input {
@@ -868,6 +937,19 @@ fn chat_card(s: &'static ModelSpec) -> crate::card::ModelCard {
     c.row(PRICE, "+s web search", format!("{} per call", usd(WEB_SEARCH_PER_CALL)));
     c.row(PRICE, "+c code interpreter", format!("{} per container (a 20-minute 1 GB session)", usd(CONTAINER_SESSION)));
     c.row(PRICE, "+i images", "at the image model's token rates");
+    if s.audio {
+        c.row(
+            PRICE,
+            "audio",
+            format!(
+                "1,200 input tokens a minute ({} a minute; about 600 tokens of context)",
+                usd(1200.0 * p.input / 1e6)
+            ),
+        );
+    }
+    if s.video {
+        c.row(PRICE, "video reads", "the frames and soundtrack read, as input tokens; no fee per read");
+    }
     if !s.aliases.is_empty() {
         c.row(NOTES, "also called", s.aliases.join(", "));
     }
@@ -888,7 +970,9 @@ const CONTAINER_SESSION: f64 = 0.03;
 
 /// Estimated cost in USD of a finished response: tokens at the rates of the
 /// tier that served it (`service_tier` in the response; Fast is reported as
-/// `priority` or `fast`) and of its context length, plus tool fees.
+/// `priority` or `fast`) and of its context length, plus tool fees. Audio
+/// (voice notes, audio files, the soundtracks `video_read` plays) and video
+/// frames bill as input tokens, which the usage counts with the rest.
 pub fn estimate_cost(model: &str, response: &Value, u: &Usage) -> Option<f64> {
     let s = model_spec(model)?;
     let created = response.get("created_at").and_then(Value::as_i64).unwrap_or_else(|| {
@@ -1801,6 +1885,21 @@ mod tests {
     }
 
     #[test]
+    fn cards_say_which_models_take_audio_and_video() {
+        use crate::card::{INPUT, PRICE};
+        let astra = openai().card("gpt-6.3-astra").unwrap();
+        assert!(astra.get(INPUT, "audio").unwrap().starts_with("WAV, MP3, M4A, WebM and OGG (voice notes too)"));
+        assert!(astra.get(INPUT, "video").unwrap().contains("watched by the hosted video_read tool"));
+        assert_eq!(astra.get(INPUT, "audio, video"), None);
+        assert_eq!(
+            astra.get(PRICE, "audio"),
+            Some("1,200 input tokens a minute ($0.0096 a minute; about 600 tokens of context)")
+        );
+        let sol = openai().card("gpt-6.2-sol").unwrap();
+        assert_eq!((sol.get(INPUT, "audio, video"), sol.get(PRICE, "audio")), (Some("not taken"), None));
+    }
+
+    #[test]
     fn cards_say_what_each_model_costs() {
         use crate::card::PRICE;
         let astra = openai().card("gpt-6.3-astra").unwrap();
@@ -1812,6 +1911,177 @@ mod tests {
         assert_eq!(s.get(PRICE, "output"), Some("$30.00 / 1M tokens (reasoning included)"));
         assert_eq!(s.get(PRICE, "cache write"), Some("$6.25 (30-minute cache), $12.50 (12-hour) / 1M tokens"));
         assert!(s.sections.iter().flat_map(|x| &x.rows).all(|(l, _)| !l.starts_with("from ")));
+    }
+
+    #[tokio::test]
+    async fn audio_on_the_model_that_hears_it() {
+        let (voice, b) = file("voice.ogg", "audio/ogg", b"OggS voice");
+        let history = vec![user(vec![voice, Part::text("what did I say?")])];
+        let blobs = MemBlobs(vec![b]);
+        let input = |model| CallInput {
+            model,
+            options: &[],
+            history: &history,
+            session_id: None,
+            user: None,
+            known_context: None,
+            max_tokens_override: None,
+        };
+        // Live 2026-12-12: a voice note as `audio/ogg`, no `format`.
+        let p = openai().prepare(&input("gpt-6.3-astra"), &[], &blobs).await.unwrap();
+        assert_eq!(
+            p.body["input"][0]["content"][0],
+            json!({"type": "input_audio", "audio_url": crate::provider::data_url("audio/ogg", b"OggS voice")})
+        );
+        assert!(p.body.get("tools").is_none(), "audio needs no tool");
+        // Elsewhere an error, naming the model that takes it (GPT-6.2 Sol: 400 "Audio input is not supported").
+        let e = openai().prepare(&input("gpt-6.2-sol"), &[], &blobs).await.unwrap_err();
+        assert_eq!(
+            e.message,
+            "`gpt-6.2-sol` does not take audio via OpenAI (voice.ogg, audio/ogg): `gpt-6.3-astra` does"
+        );
+    }
+
+    /// A video read as GPT-6.3 Astra streams it (the shapes of a live response,
+    /// 2026-12-12, which was not streamed): metadata, one read, the answer.
+    fn video_items(file_id: &str, pcm: &[u8], frame: &[u8]) -> Vec<Value> {
+        let b64 = crate::provider::b64;
+        let frames: Vec<Value> = (0..4)
+            .map(|i| json!({"image_url": format!("data:image/png;base64,{}", b64(&[frame, &[i]].concat())), "timestamp_seconds": f64::from(i)}))
+            .collect();
+        vec![
+            json!({"call_id": "call_m", "execution": "server", "file_id": file_id, "id": "vmc_1", "type": "video_metadata_call"}),
+            json!({"call_id": "call_m", "execution": "server", "id": "vmco_1", "type": "video_metadata_call_output",
+                "output": {"duration_seconds": 4.0, "has_audio": true, "height": 360, "source_fps": 24.0, "width": 640}}),
+            json!({"call_id": "call_r", "compression": 0.05, "end_seconds": 4.0, "execution": "server", "file_id": file_id,
+                "frames": {"fps": 1.0, "size": {"height": 180, "width": 320}}, "id": "vrc_1", "modalities": ["frames", "audio"],
+                "start_seconds": 0.0, "status": "completed", "type": "video_read_call"}),
+            json!({"call_id": "call_r", "execution": "server", "id": "vrco_1", "status": "completed", "type": "video_read_call_output",
+                "output": {"audio": {"audio_url": format!("data:audio/pcm;base64,{}", b64(pcm)), "start_seconds": 0.0}, "frames": frames}}),
+            json!({"type": "message", "id": "msg_1", "status": "completed", "role": "assistant", "phase": "final_answer",
+                "content": [{"type": "output_text", "text": "A test pattern with a tone.", "annotations": [], "logprobs": []}]}),
+        ]
+    }
+
+    #[tokio::test]
+    async fn videos_are_uploaded_read_and_replayed_with_the_same_file() {
+        use super::media::tests::serve_seq;
+        let (clip, clip_bytes) = file("clip.mp4", "video/mp4", b"....ftypmp42 clip");
+        let now = video::now();
+        let uploaded = json!({"id": "file-v1", "object": "file", "bytes": 17, "created_at": now,
+            "expires_at": now + video::EXPIRES_AFTER, "filename": "clip.mp4", "purpose": "user_data", "status": "processed"});
+        // One upload only: a second one would find no server.
+        let (files, got) = serve_seq(vec![(200, "application/json", uploaded.to_string().into_bytes())]).await;
+        let o = OpenAi::new(cfg(&files)).unwrap();
+        let first = vec![user(vec![clip.clone(), Part::text("what happens?")])];
+        let mut blobs = vec![clip_bytes];
+        let input = CallInput {
+            model: "gpt-6.3-astra",
+            options: &[],
+            history: &first,
+            session_id: Some("tg-7".into()),
+            user: Some("u-hash".into()),
+            known_context: None,
+            max_tokens_override: None,
+        };
+        let p = o.prepare(&input, &[], &MemBlobs(blobs.clone())).await.unwrap();
+        assert_eq!(
+            p.body["input"][0]["content"][0],
+            json!({"type": "input_video_reference", "execution": "server", "file_id": "file-v1"})
+        );
+        assert_eq!(p.body["tools"], json!([{"type": "video_read", "execution": "server"}]));
+        assert!(p.applied.iter().any(|a| a.patch == json!({"tools": [{"type": "video_read", "execution": "server"}]})));
+        assert_eq!(got.lock().unwrap()[0].0, "POST /v1/files");
+
+        // The answer streams the reads as tool calls; its payload keeps the file and the media's hashes.
+        let pcm = vec![5u8; 192_000];
+        let items = video_items("file-v1", &pcm, &[7u8; 3000]);
+        let mut events = vec![json!({"type": "response.created", "sequence_number": 0,
+            "response": {"id": "resp_v", "status": "in_progress", "output": []}})];
+        for (i, item) in items.iter().enumerate() {
+            events.push(json!({"type": "response.output_item.added", "output_index": i, "item": item}));
+            if item["type"] == "message" {
+                events.push(json!({"type": "response.output_text.delta", "output_index": i, "item_id": "msg_1",
+                    "content_index": 0, "delta": "A test pattern with a tone.", "logprobs": []}));
+            }
+            events.push(json!({"type": "response.output_item.done", "output_index": i, "item": item}));
+        }
+        events.push(json!({"type": "response.completed", "response": {"id": "resp_v", "status": "completed",
+            "service_tier": "default", "output": items,
+            "usage": {"input_tokens": 1094, "input_tokens_details": {"cached_tokens": 0}, "output_tokens": 160, "total_tokens": 1254}}}));
+        let (sse_base, _) = serve(200, "text/event-stream", "", sse(&events)).await;
+        let streamed = Prepared { url: format!("{sse_base}/responses"), ..p.clone() };
+        let mut evs = Vec::new();
+        let mut sink = |e: StreamEvent| evs.push(e);
+        let (r, _) = o.stream(&streamed, &mut sink, &crate::NullObserver, &CancellationToken::new()).await;
+        let native = r.unwrap();
+        let expires = now + video::EXPIRES_AFTER;
+        assert_eq!(
+            native["uploads"],
+            json!([{"sha256": blobs[0].0.sha256, "file_id": "file-v1", "expires_at": expires}])
+        );
+        let read = &native["output"][3]["output"];
+        assert_eq!(read["audio"]["audio_url"]["$blob"]["size"], 192_000);
+        assert!(native.to_string().len() < 5_000, "no media in the payload");
+        for e in &evs {
+            if let StreamEvent::Stash { data, mime } = e {
+                blobs.push((omni_core::BlobRef::for_bytes(data, mime.clone()), data.clone()));
+            }
+        }
+        assert_eq!(blobs.len(), 6, "four frames and the soundtrack stored");
+        let mut acc = crate::Accumulator::new();
+        evs.into_iter().for_each(|e| acc.apply(e));
+        let calls: Vec<&omni_core::content::ToolCall> =
+            acc.parts().iter().filter_map(|p| if let Part::ToolCall(t) = p { Some(t) } else { None }).collect();
+        assert_eq!(calls.len(), 2, "a call and its result are one");
+        assert_eq!((calls[0].name.as_str(), calls[0].id.as_deref()), ("video_metadata", Some("call_m")));
+        assert_eq!(calls[0].input, Some(json!({"file_id": "file-v1"})));
+        assert_eq!(calls[0].output.as_ref().unwrap()["width"], 640);
+        assert_eq!((calls[1].name.as_str(), calls[1].status.as_deref()), ("video_read", Some("completed")));
+        assert_eq!(calls[1].input.as_ref().unwrap()["end_seconds"], 4.0);
+        let shown = calls[1].output.as_ref().unwrap();
+        assert_eq!(shown["audio"]["audio_url"], "data:audio/pcm;base64,… (192000 bytes)");
+        assert_eq!(shown["frames"][3]["image_url"], "data:image/png;base64,… (3001 bytes)");
+        assert_eq!(acc.turn().answer_text(), "A test pattern with a tone.");
+        let usage = acc.usage.clone().unwrap();
+        assert!(close(usage.cost_usd.unwrap(), (1094.0 * 8.0 + 160.0 * 40.0) / 1e6), "frames and audio bill as input");
+
+        // The next turn: the same file, the reads exactly as the API returned them, nothing uploaded.
+        let mut answer = acc.turn();
+        answer.native = Some(omni_core::content::NativeOutput {
+            dialect: DIALECT.into(),
+            model: "gpt-6.3-astra".into(),
+            payload: native.clone(),
+            context_tokens: None,
+        });
+        let second = vec![first[0].clone(), answer, Turn::user_text("and the sound?")];
+        let input = CallInput { history: &second, ..input };
+        let next = o.prepare(&input, &[], &MemBlobs(blobs.clone())).await.unwrap();
+        assert_eq!(next.body["input"][0], p.body["input"][0], "the same video reference");
+        assert_eq!(Value::Array(next.body["input"].as_array().unwrap()[1..6].to_vec()), Value::Array(items));
+        assert_eq!(next.body["tools"], p.body["tools"], "the same tools");
+        assert_eq!(next.body["prompt_cache_options"], json!({"comparison_response_id": "resp_v"}));
+        assert!(!next.notes.iter().any(|n| n.contains("withholds")), "same user, same tools: {:?}", next.notes);
+        assert_eq!(got.lock().unwrap().len(), 1);
+        // After a restart the file is known from the answer that used it.
+        let fresh = OpenAi::new(cfg(&files)).unwrap();
+        let again = fresh.prepare(&input, &[], &MemBlobs(blobs.clone())).await.unwrap();
+        assert_eq!(again.body["input"], next.body["input"]);
+
+        // Soundtracks of earlier reads beyond 64 MiB: refused before sending (OpenAI's `audio_too_large`).
+        let mut big = native.clone();
+        let huge = omni_core::BlobRef { sha256: "c".repeat(64), size: 70 * 1024 * 1024, mime: "audio/pcm".into() };
+        big["output"][3]["output"]["audio"]["audio_url"]["$blob"] = json!(huge);
+        let mut answer = second[1].clone();
+        answer.native.as_mut().unwrap().payload = big;
+        let history = vec![first[0].clone(), answer, Turn::user_text("more")];
+        blobs.push((huge, b"pcm".to_vec()));
+        let e = o.prepare(&CallInput { history: &history, ..input }, &[], &MemBlobs(blobs)).await.unwrap_err();
+        assert_eq!(
+            e.message,
+            "the earlier video reads of this conversation hold 70.0 MiB of soundtrack, more than the 64 MiB of decoded \
+             audio OpenAI takes in one request: start a new conversation"
+        );
     }
 
     #[tokio::test]

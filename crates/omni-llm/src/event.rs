@@ -32,6 +32,11 @@ pub enum StreamEvent {
     PartialImage { data: Vec<u8>, mime: String, slot: String },
     /// The image of `slot` is finished (its `Image` comes with it): its preview goes.
     PreviewDone { slot: String },
+    /// Bytes for the blob store, not shown and not part of the turn: media an
+    /// adapter moved out of the native payload it returns (the frames and
+    /// soundtrack of OpenAI's video reads), which refers to them by SHA-256
+    /// and gets them back for replay.
+    Stash { data: Vec<u8>, mime: String },
     /// A server-side tool call started/progressed/finished.
     Tool(ToolCall),
     /// A tool call the provider reports only after the answer text it grounded
@@ -235,6 +240,8 @@ impl Accumulator {
                 self.pending_previews.retain(|(s, ..)| *s != slot);
                 self.previews.retain(|(s, ..)| *s != slot);
             }
+            // Stored by the caller as it comes (see the variant).
+            StreamEvent::Stash { .. } => {}
             StreamEvent::Restart => {
                 let start = self.call_start.clone();
                 self.restore_parts(start);
