@@ -128,6 +128,7 @@ fn table_covers_the_configured_aliases() {
         "gemini-3.1-pro-preview",
         "gemini-3.8-flash",
         "gemini-3.6-flash",
+        "gemini-nano-banana-3",
         "gemini-nano-banana-2.1",
     ] {
         assert!(g.knows(id), "{id}");
@@ -322,7 +323,8 @@ async fn tools_tiers_and_their_validation() {
     // Code execution reports its parts anyway; no tools, nothing to ask for.
     assert!(prep("gemini-4-carbon", &[flag("c")], &hi()).await.unwrap().body.get("toolConfig").is_none());
     assert!(prep("gemini-3.8-flash", &[], &hi()).await.unwrap().body.get("toolConfig").is_none());
-    // Not on the image models (the tool-combination guide names the Gemini 3 and 4 text models).
+    // Not on the image models (the tool-combination guide names the Gemini 3 and 4
+    // text models), Nano Banana 3 aside (`nano_banana_3`).
     assert!(prep("gemini-3-pro-image", &[flag("s")], &hi()).await.unwrap().body.get("toolConfig").is_none());
     let p = prep("gemini-3.8-flash", &[kv("tier", "priority")], &hi()).await.unwrap();
     assert_eq!(p.body["service_tier"], "priority");
@@ -500,6 +502,106 @@ async fn history_replays_the_models_own_parts() {
     let history = vec![Turn::user_text("6*7?"), or, Turn::user_text("thanks")];
     let p = prep("gemini-3.8-flash", &[], &history).await.unwrap();
     assert_eq!(p.body["contents"][1], json!({"role": "model", "parts": [{"text": "The answer is 42."}]}));
+}
+
+/// Nano Banana 3 (GA 2026-12-08): medium thinking, Google's 1K (the note names
+/// 8K), no `maxOutputTokens`, `bg=` as `imageConfig.background`, the 14 ratios,
+/// web and image search with tool traces, Standard tier only.
+#[tokio::test]
+async fn nano_banana_3() {
+    let m = "gemini-nano-banana-3";
+    let p = prep(m, &[], &hi()).await.unwrap();
+    let g = &p.body["generationConfig"];
+    assert!(g.get("maxOutputTokens").is_none(), "{g}");
+    assert_eq!(g["thinkingConfig"], json!({"thinkingLevel": "medium", "includeThoughts": true}));
+    assert_eq!(g["responseModalities"], json!(["TEXT", "IMAGE"]));
+    assert!(g.get("imageConfig").is_none(), "Google's defaults: 1K, background AUTO");
+    assert_eq!(p.settings, vec!["effort medium", "image size 1K"]);
+    assert_eq!(
+        p.notes,
+        [
+            "reasoning effort is medium by default, not the highest (high); add +h for the highest",
+            "image size is 1K by default, not the largest (8K); add +size=8K"
+        ]
+    );
+    let p = prep(m, &[kv("size", "8K"), kv("ar", "1:8"), kv("bg", "transparent")], &hi()).await.unwrap();
+    assert_eq!(
+        p.body["generationConfig"]["imageConfig"],
+        json!({"imageSize": "8K", "aspectRatio": "1:8", "background": "TRANSPARENT"})
+    );
+    assert_eq!(p.settings, vec!["effort medium", "image size 8K", "aspect ratio 1:8", "background transparent"]);
+    assert!(p.notes.iter().all(|n| !n.starts_with("image size")), "{:?}", p.notes);
+    let bg = json!({"generationConfig": {"imageConfig": {"background": "TRANSPARENT"}}});
+    assert!(p.applied.iter().any(|a| a.source == "option" && a.patch == bg), "{:?}", p.applied);
+    let p = prep(m, &[kv("bg", "Opaque")], &hi()).await.unwrap();
+    assert_eq!(p.body["generationConfig"]["imageConfig"], json!({"background": "OPAQUE"}));
+    // What it does not have, and what the other image models do not have.
+    assert_eq!(
+        prep_err(m, &[kv("bg", "white")], &hi()).await,
+        "background `white` is not available for `gemini-nano-banana-3`; backgrounds: auto, opaque, transparent"
+    );
+    let e = prep_err("gemini-nano-banana-2.1", &[kv("bg", "transparent")], &hi()).await;
+    assert!(e.contains("does not take a background (`bg=`)"), "{e}");
+    let e = prep_err("gemini-nano-banana-2.1", &[kv("size", "8K")], &hi()).await;
+    assert!(e.contains("sizes: 1K, 2K, 4K"), "{e}");
+    let e = prep_err(m, &[kv("ar", "7:3")], &hi()).await;
+    assert!(e.contains("ratios: 1:1, 1:4, 1:8"), "{e}");
+    let e = prep_err(m, &[kv("tier", "flex")], &hi()).await;
+    assert!(e.contains("has no service tiers"), "{e}");
+    let e = prep_err(m, &[kv("e", "low")], &hi()).await;
+    assert!(e.contains("levels: high, medium, minimal"), "{e}");
+    for f in ["m", "c", "u"] {
+        let e = prep_err(m, &[flag(f)], &hi()).await;
+        assert!(e.contains(&format!("(`+{f}`)")), "{f}: {e}");
+    }
+    // +s: web and image search, with the tools' own calls as parts like on the text
+    // models; Nano Banana 2.1 and 3.1 Flash Image refuse the flag (400 "Tool call
+    // context circulation is not enabled", 2026-12-12).
+    let p = prep(m, &[flag("s")], &hi()).await.unwrap();
+    assert_eq!(p.body["tools"], json!([{"googleSearch": {"searchTypes": {"webSearch": {}, "imageSearch": {}}}}]));
+    assert_eq!(p.body["toolConfig"], json!({"includeServerSideToolInvocations": true}));
+    assert!(p.settings.iter().any(|s| s == "web and image search"), "{:?}", p.settings);
+    for other in ["gemini-nano-banana-2.1", "gemini-3.1-flash-image", "gemini-3-pro-image"] {
+        let p = prep(other, &[flag("s")], &hi()).await.unwrap();
+        assert!(p.body["tools"][0].get("googleSearch").is_some(), "{other}");
+        assert!(p.body.get("toolConfig").is_none(), "{other}");
+    }
+    // The card.
+    let c = models::card(&models::spec(m), 393_216);
+    assert_eq!(c.get(crate::card::OUTPUT, "sizes (size=)"), Some("1K, 2K, 4K, 8K"));
+    assert_eq!(c.get(crate::card::OUTPUT, "backgrounds (bg=)"), Some("auto, opaque, transparent"));
+    assert!(c.get(crate::card::OUTPUT, "options").is_some_and(|o| o.contains("bg=")));
+    assert_eq!(
+        c.get(crate::card::PRICE, "+s / +m queries"),
+        Some("$14.00 per 1,000 after a free monthly allowance (shown after the cost)")
+    );
+    assert!(c.get(crate::card::TOOLS, "tool calls").is_some());
+    assert!(c.get(crate::card::TIERS, "tier=").is_none());
+    let nb21 = models::card(&models::spec("gemini-nano-banana-2.1"), 393_216);
+    assert!(nb21.get(crate::card::OUTPUT, "backgrounds (bg=)").is_none());
+    assert!(nb21.get(crate::card::PRICE, "+s / +m queries").is_some_and(|q| q.contains("as a minimum")));
+    assert!(nb21.get(crate::card::TOOLS, "tool calls").is_none());
+}
+
+/// Every model of the table that takes audio takes a Telegram voice note
+/// (OGG/Opus, `voice.ogg`): all the text models; the image models (Nano Banana 3
+/// included: "Text, Image, Video") refuse it.
+#[tokio::test]
+async fn voice_notes_go_to_every_model_that_takes_audio() {
+    let mut b = Blobs::none();
+    let ogg = b.add(b"OggS", "audio/ogg");
+    let h = vec![user_turn(vec![file(ogg, "voice.ogg"), Part::text("?")])];
+    for m in models::MODELS {
+        let r = prep_full(&google(), m.id, &[], &h, &[], &b, None).await;
+        assert_eq!(m.inputs.audio, m.image_out.is_none(), "{}", m.id);
+        if m.inputs.audio {
+            let p = r.unwrap_or_else(|e| panic!("{}: {}", m.id, e.message));
+            assert_eq!(p.body["contents"][0]["parts"][0]["inlineData"]["mimeType"], "audio/ogg", "{}", m.id);
+        } else {
+            let e = r.expect_err(m.id).message;
+            assert!(e.contains("does not take audio input"), "{}: {e}", m.id);
+        }
+    }
 }
 
 #[tokio::test]
@@ -1426,7 +1528,10 @@ async fn tool_parts_in_the_history_keep_the_flag_on() {
     assert_eq!(p.body["contents"][1]["parts"], parts);
     assert_eq!(p.body["toolConfig"], json!({"includeServerSideToolInvocations": true}));
     assert!(p.body.get("tools").is_none());
-    // A model without tool traces (the image models): no flag.
+    // Nano Banana 3 takes the flag as well.
+    let p = prep("gemini-nano-banana-3", &[], &history).await.unwrap();
+    assert_eq!(p.body["toolConfig"], json!({"includeServerSideToolInvocations": true}));
+    // A model without tool traces (the other image models): no flag.
     let p = prep("gemini-3-pro-image", &[], &history).await.unwrap();
     assert!(p.body.get("toolConfig").is_none());
     assert_eq!(p.body["contents"][1]["parts"], parts);
@@ -1456,12 +1561,72 @@ fn web_and_image_queries_are_billed_apart() {
         (cites[0].url.as_deref(), cites[0].title.as_deref()),
         (Some("https://example.org/butterflies"), Some("Butterflies of Peru"))
     );
-    // One web and one image query at $14 per 1,000 each (apart), at least: the image
-    // models return no calls of their own; 1,120 image tokens at $30/M.
+    // One web and one image query at $14 per 1,000 each (apart), at least: Nano
+    // Banana 2.1 returns no calls of its own; 1,120 image tokens at $30/M.
     let u = usages(&evs)[0];
     let expected = (10.0 * 1.50 + 1120.0 * 30.0) / 1e6;
     assert!((u.cost_usd.unwrap() - expected).abs() < 1e-12, "{:?}", u.cost_usd);
     assert_eq!(u.unbilled, vec![searches_at_least(2)]);
+}
+
+/// Nano Banana 3 with `includeServerSideToolInvocations` (the shape of 2026-12-12):
+/// its search call and the suggestions come as parts before the image, so the
+/// count is exact and no call is made up from the grounding metadata.
+#[test]
+fn nano_banana_3_search_calls_come_as_parts() {
+    let queries = ["timareta butterfly", "timareta butterfly wings", "heliconiini mimicry"];
+    let html = "<style>.chip{}</style><a class=\"chip\" href=\"https://www.google.com/search?q=timareta+butterfly\">timareta butterfly</a>";
+    let png = base64::engine::general_purpose::STANDARD.encode(b"\x89PNG\r\n\x1a\n-butterfly");
+    let chunks = [
+        json!({"candidates": [{"content": {"role": "model", "parts": [
+            {"thoughtSignature": "SIG1", "toolCall": {"toolType": "GOOGLE_SEARCH_WEB", "args": {"queries": queries}, "id": "call_k2"}}]}}]}),
+        json!({"candidates": [{"content": {"role": "model", "parts": [
+            {"toolResponse": {"toolType": "GOOGLE_SEARCH_WEB", "response": {"search_suggestions": html}}}]}}]}),
+        json!({"candidates": [{"content": {"role": "model", "parts": [
+            {"inlineData": {"mimeType": "image/png", "data": png}, "thoughtSignature": "SIG2"}]}, "finishReason": "STOP",
+            "groundingMetadata": {"webSearchQueries": queries, "searchEntryPoint": {"renderedContent": html}}}],
+            "usageMetadata": {"promptTokenCount": 25, "candidatesTokenCount": 1120, "thoughtsTokenCount": 2504,
+                              "candidatesTokensDetails": [{"modality": "IMAGE", "tokenCount": 1120}]}}),
+    ];
+    let mut p = parser(
+        "gemini-nano-banana-3",
+        json!({"tools": [{"googleSearch": {"searchTypes": {"webSearch": {}, "imageSearch": {}}}}],
+               "toolConfig": {"includeServerSideToolInvocations": true}}),
+    );
+    let evs = run(&mut p, &chunks);
+    assert!(!evs.iter().any(|e| matches!(e, StreamEvent::ToolBefore(_))), "no made-up call: {evs:#?}");
+    let call = evs.iter().position(|e| matches!(e, StreamEvent::Tool(_))).unwrap();
+    let image = evs.iter().position(|e| matches!(e, StreamEvent::Image { .. })).unwrap();
+    assert!(call < image, "the search, then the image");
+    let a = accumulate(&evs);
+    let [Part::ToolCall(t), Part::Text { citations, .. }] = a.parts() else { panic!("{:?}", a.parts()) };
+    assert_eq!((t.name.as_str(), t.status.as_deref()), ("google_search", Some("completed")));
+    assert_eq!(t.input, Some(json!({"queries": queries})));
+    assert_eq!(t.output, Some(json!({"search_suggestions": html})));
+    assert_eq!(citations[0].title.as_deref(), Some("Google Search: timareta butterfly"), "the suggestion");
+    // Three queries, exactly; 2,504 thinking tokens at $7.50/M and 1,120 image
+    // tokens at $30/M.
+    let u = usages(&evs)[0];
+    let expected = (25.0 * 1.50 + 2504.0 * 7.50 + 1120.0 * 30.0) / 1e6;
+    assert!((u.cost_usd.unwrap() - expected).abs() < 1e-12, "{:?}", u.cost_usd);
+    assert_eq!(u.unbilled, vec![searches(3)]);
+    // The parts go back verbatim, signatures included.
+    assert_eq!(p.native_payload()["parts"][0], chunks[0]["candidates"][0]["content"]["parts"][0]);
+    assert_eq!(p.native_payload()["parts"][2]["thoughtSignature"], "SIG2");
+
+    // Image searches the metadata lists with no image search call as a part: the
+    // web calls' queries and the cited image ones, as a minimum.
+    let mut end = chunks[2].clone();
+    end["candidates"][0]["groundingMetadata"]["imageSearchQueries"] = json!(["timareta butterfly", "heliconius"]);
+    let mut p = parser("gemini-nano-banana-3", json!({"tools": [{"googleSearch": {}}]}));
+    let evs = run(&mut p, &[chunks[0].clone(), chunks[1].clone(), end.clone()]);
+    assert_eq!(usages(&evs)[0].unbilled, vec![searches_at_least(5)]);
+    // With the image search as a part too: exact.
+    let image_call = json!({"candidates": [{"content": {"parts": [{"toolCall": {"toolType": "GOOGLE_SEARCH_IMAGE",
+        "args": {"queries": ["timareta butterfly", "heliconius", "heliconius erato"]}, "id": "call_k3"}}]}}]});
+    let mut p = parser("gemini-nano-banana-3", json!({"tools": [{"googleSearch": {}}]}));
+    let evs = run(&mut p, &[chunks[0].clone(), image_call, chunks[1].clone(), end]);
+    assert_eq!(usages(&evs)[0].unbilled, vec![searches(6)]);
 }
 
 /// The tools' own calls list every query the model ran ("including uncited
@@ -1777,7 +1942,8 @@ fn prices_by_tier_date_and_modality() {
     assert_eq!(fees(GroundingUse { queries: 3, ..Default::default() }, "gemini-3.8-flash"), vec![searches(3)]);
     assert!(fees(GroundingUse::default(), "gemini-3.8-flash").is_empty());
     assert!(fees(GroundingUse { queries: 3, ..Default::default() }, "gemini-9").is_empty(), "no price, no fee");
-    // Known only from the queries an answer cites (the image models): a minimum.
+    // Known only from the queries an answer cites (the image models but Nano Banana
+    // 3): a minimum.
     let cited = GroundingUse { queries: 2, at_least: true, ..Default::default() };
     assert_eq!(
         fees(cited, "gemini-nano-banana-2.1"),
@@ -1816,6 +1982,17 @@ fn prices_by_tier_date_and_modality() {
     assert!((c - (11.0 * 0.25 + 287.0 * 1.50 + 1120.0 * 30.0) / 1e6).abs() < 1e-12, "{c}");
     // Gemini 2.5 Flash Image (end of service announced for 2027-03-15) is not in the table: no price.
     assert!(pricing::price("gemini-2.5-flash-image", Tier::Standard, NOW).is_none());
+
+    // Nano Banana 3: Standard only ($1.50 in, $7.50 text, $30 images); an 8K image is
+    // 11,340 tokens ($0.3402). Flex and Priority are accepted by the API but unpriced.
+    let u = json!({"promptTokenCount": 100, "candidatesTokenCount": 11_440, "thoughtsTokenCount": 500,
+                   "candidatesTokensDetails": [{"modality": "IMAGE", "tokenCount": 11_340}, {"modality": "TEXT", "tokenCount": 100}]});
+    let c = pricing::estimate("gemini-nano-banana-3", &u, None, NOW, false).unwrap();
+    assert!((c - (100.0 * 1.50 + 600.0 * 7.50 + 11_340.0 * 30.0) / 1e6).abs() < 1e-12, "{c}");
+    assert!((11_340.0 * 30.0 / 1e6 - 0.3402f64).abs() < 1e-12);
+    for tier in [Tier::Flex, Tier::Priority] {
+        assert!(pricing::price("gemini-nano-banana-3", tier, NOW).is_none(), "{tier:?}");
+    }
 }
 
 /// Gemini 4 bills implicit cache writes from 2027-01-12 at 1.25x the tier's

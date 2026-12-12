@@ -231,7 +231,7 @@ const TOPICS: &[Topic] = &[
 | `e=high` | reasoning effort, one of the model's levels; `e=none` turns reasoning off |
 | `budget=8000` | reasoning token budget (models that use one) |
 | `v=low` | answer length: `low`, `medium` or `high` |
-| `size=4K` | image size `1K`, `2K` or `4K` (videos: 720p, 1080p, 4K) |
+| `size=4K` | image size `1K`, `2K`, `4K` or `8K`, as the model has them (videos: 720p, 1080p, 4K) |
 | `ar=16:9` | aspect ratio, any the model supports |
 | `q=high` | image or video quality, one of the model's levels |
 | `n=4` | how many images |
@@ -264,7 +264,7 @@ const TOPICS: &[Topic] = &[
 | `e=high` | 推理强度，取该模型的档位之一；`e=none` 关闭推理 |
 | `budget=8000` | 推理 token 预算（使用预算的模型） |
 | `v=low` | 回答的详细程度：`low`、`medium` 或 `high` |
-| `size=4K` | 图片尺寸 `1K`、`2K` 或 `4K`（视频：720p、1080p、4K） |
+| `size=4K` | 图片尺寸 `1K`、`2K`、`4K` 或 `8K`，看模型有哪些（视频：720p、1080p、4K） |
 | `ar=16:9` | 宽高比，模型支持的任意一种 |
 | `q=high` | 图片或视频的质量，取该模型的档位之一 |
 | `n=4` | 生成几张图 |

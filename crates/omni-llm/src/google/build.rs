@@ -54,7 +54,7 @@ fn err(m: impl Into<String>) -> LlmError {
 }
 
 /// Checks `request::validate` cannot do for this API: thinking budget ranges,
-/// Search together with Maps, image options per official id.
+/// Search together with Maps, image options per official id, `bg=` values.
 fn check_more(model: &str, spec: &ModelSpec, req: &Requested) -> Result<(), LlmError> {
     if let (Thinking::Budget { min, max, .. }, Some(n)) = (spec.thinking, req.budget)
         && (n < min || n > max)
@@ -88,6 +88,14 @@ fn check_more(model: &str, spec: &ModelSpec, req: &Requested) -> Result<(), LlmE
                 img.ratios.join(", ")
             )));
         }
+    }
+    if let Some(b) = &req.background
+        && !models::BACKGROUNDS.contains(&b.as_str())
+    {
+        return Err(err(format!(
+            "background `{b}` is not available for `{model}`; backgrounds: {}",
+            models::BACKGROUNDS.join(", ")
+        )));
     }
     Ok(())
 }
@@ -302,6 +310,17 @@ pub async fn prepare(
             applied.push(Applied {
                 source: src(user.aspect_ratio.is_some()),
                 patch: json!({"generationConfig": {"imageConfig": {"aspectRatio": a}}}),
+            });
+        }
+        // Nano Banana 3: Google's default (`AUTO`: transparent where the image
+        // calls for it) unless asked.
+        if let Some(b) = &req.background {
+            let v = b.to_ascii_uppercase();
+            ic.insert("background".into(), json!(v));
+            settings.push(format!("background {b}"));
+            applied.push(Applied {
+                source: src(user.background.is_some()),
+                patch: json!({"generationConfig": {"imageConfig": {"background": v}}}),
             });
         }
         if !ic.is_empty() {

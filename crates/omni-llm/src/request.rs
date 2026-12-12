@@ -77,7 +77,7 @@ pub struct Requested {
     /// Reasoning token budget.
     pub budget: Option<u64>,
     pub verbosity: Option<String>,
-    /// `1K` / `2K` / `4K`.
+    /// `1K` / `2K` / `4K` / `8K` (8K: Gemini Nano Banana 3 only).
     pub image_size: Option<String>,
     pub aspect_ratio: Option<String>,
     /// Provider slugs (route-specific meaning).
@@ -145,8 +145,8 @@ pub fn parse(tokens: &[OptionToken]) -> Result<Requested, String> {
                 "v" => set(&mut r.verbosity, v.to_ascii_lowercase(), "verbosity")?,
                 "size" => {
                     let size = v.to_ascii_uppercase();
-                    if !matches!(size.as_str(), "1K" | "2K" | "4K") {
-                        return Err(format!("`size=` takes 1K, 2K or 4K, got `{v}`"));
+                    if !matches!(size.as_str(), "1K" | "2K" | "4K" | "8K") {
+                        return Err(format!("`size=` takes 1K, 2K, 4K or 8K, got `{v}`"));
                     }
                     set(&mut r.image_size, size, "image size")?;
                 }
@@ -269,7 +269,10 @@ pub mod official {
         if !model.starts_with("google/") {
             return None;
         }
-        if m.starts_with("gemini-nano-banana-2") {
+        if m.starts_with("gemini-nano-banana-3") {
+            // Up to 8K (Google's model page, 2026-12-12).
+            Some((&["1K", "2K", "4K", "8K"], EXTENDED))
+        } else if m.starts_with("gemini-nano-banana-2") {
             Some((&["1K", "2K", "4K"], EXTENDED))
         } else if m.starts_with("gemini-3.1-flash-lite-image") {
             // The fastest image model: 1K only (Google's model page, 2026-11-12).
@@ -627,7 +630,8 @@ mod tests {
         for f in ["4", "1", "2", "W", "H", "S", "w"] {
             assert!(parse(&[OptionToken::Flag(f.into())]).is_err(), "{f}");
         }
-        assert!(parse(&[kv("size", "3K")]).unwrap_err().contains("1K, 2K or 4K"));
+        assert!(parse(&[kv("size", "3K")]).unwrap_err().contains("1K, 2K, 4K or 8K"));
+        assert_eq!(parse(&[kv("size", "8k")]).unwrap().image_size.as_deref(), Some("8K"));
         // h / l: the highest / lowest reasoning level, not with e= or budget=.
         assert_eq!(parse(&[OptionToken::Flag("sh".into())]).unwrap().level, Some(Level::Highest));
         assert_eq!(parse(&[OptionToken::Flag("l".into())]).unwrap().level, Some(Level::Lowest));
@@ -787,6 +791,11 @@ mod tests {
         assert!(validate("google/gemini-nano-banana-2.1", &img, &caps).is_ok());
         let img = Requested { aspect_ratio: Some("7:3".into()), ..Default::default() };
         assert!(validate("google/gemini-nano-banana-2.1", &img, &caps).is_err());
+        // 8K: Nano Banana 3 only, with the extended ratios.
+        let img = Requested { image_size: Some("8K".into()), aspect_ratio: Some("1:8".into()), ..Default::default() };
+        assert!(validate("google/gemini-nano-banana-3", &img, &caps).is_ok());
+        let e = validate("google/gemini-nano-banana-2.1", &img, &caps).unwrap_err();
+        assert!(e.contains("sizes: 1K, 2K, 4K"), "{e}");
         let v = Requested { verbosity: Some("max".into()), ..Default::default() };
         assert!(validate("openai/gpt-6.1-sol", &v, &caps).is_err());
         let t = Requested { tier: Some("priority".into()), ..Default::default() };

@@ -20,9 +20,9 @@
 //! - Grounding: the queries the answer cites (`webSearchQueries`, with
 //!   `imageSearchQueries`; Google can leave out uncited ones) → a
 //!   `google_search` (or `google_maps`) tool call where the tools' own calls
-//!   did not come as parts (the image models, Gemini 2.5), shown before the
-//!   answer it grounds, with the Search Suggestions: the chips of
-//!   `searchEntryPoint.renderedContent`
+//!   did not come as parts (the image models but Nano Banana 3, Gemini 2.5),
+//!   shown before the answer it grounds, with the Search Suggestions: the
+//!   chips of `searchEntryPoint.renderedContent`
 //!   (the only form Google sent in the 2026-11-12 traffic; `sdkBlob` is read
 //!   when present), also listed with the sources (Google's terms require
 //!   showing them with grounded answers); `groundingChunks` (web, maps with
@@ -36,7 +36,9 @@
 //! - Search fees (left out of the cost, [`pricing::grounding_fees`]): the
 //!   unique queries of the tools' own calls; without such parts, those of the
 //!   grounding metadata, as a minimum (`+ at least 3 searches`): Google bills
-//!   uncited queries too.
+//!   uncited queries too. Image searches the metadata lists while no image
+//!   search came as a part (Nano Banana 3's web searches do; its image searches
+//!   are not seen yet) count from the metadata, as a minimum as well.
 //! - Long decode (Gemini 4): a chunk with `continuationToken` and no
 //!   `finishReason` is a checkpoint (after 32K tokens, every ~5K): the usage so
 //!   far is billed (`Usage`: a stream dropped after a checkpoint is paid up to
@@ -405,7 +407,13 @@ impl ChunkParser {
         // from before a checkpoint, billed with that part) list every query run;
         // without them only the cited ones are known: a minimum.
         let (queries, at_least) = if self.search_traced() {
-            (unique(&self.called_queries) + unique(&self.called_image_queries), false)
+            let web = unique(&self.called_queries);
+            if unique(&self.image_queries) > 0 && !self.traced.iter().any(|t| t == "GOOGLE_SEARCH_IMAGE") {
+                // The image searches did not come as parts: the cited ones, a minimum.
+                (web + unique(&self.image_queries), true)
+            } else {
+                (web + unique(&self.called_image_queries), false)
+            }
         } else {
             (unique(&self.queries) + unique(&self.image_queries), true)
         };

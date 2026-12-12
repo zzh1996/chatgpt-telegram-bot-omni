@@ -261,6 +261,9 @@ name = "g36f"
 spec = "google:gemini-3.6-flash"
 [[aliases]]
 name = "gi"
+spec = "google:gemini-nano-banana-3"
+[[aliases]]
+name = "gi21"
 spec = "google:gemini-nano-banana-2.1"
 [[aliases]]
 name = "gfl"
@@ -520,6 +523,9 @@ name = "og36f"
 spec = "openrouter:google/gemini-3.6-flash"
 [[aliases]]
 name = "ogi"
+spec = "openrouter:google/gemini-nano-banana-3"
+[[aliases]]
+name = "ogi21"
 spec = "openrouter:google/gemini-nano-banana-2.1"
 [[aliases]]
 name = "ogfl"

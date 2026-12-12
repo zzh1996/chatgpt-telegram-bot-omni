@@ -252,6 +252,10 @@ pub(crate) fn choose_size(
         };
         return Ok(Size { wh: Some(*wh), desc: format!("size {}x{} ({r})", wh.0, wh.1), note: None });
     }
+    // 8K is a Gemini size: OpenAI's classes end at 4K.
+    if let Some(c) = class.filter(|c| !matches!(*c, "1K" | "2K" | "4K")) {
+        return Err(LlmError::request(format!("image size {c} is not available for `{model}`; sizes: 1K, 2K, 4K")));
+    }
     // `ar=` alone: the default size class.
     let c = class.unwrap_or("1K");
     let (width, height) =
@@ -926,6 +930,9 @@ mod tests {
         let s = choose_size("m", true, None, Some("16:9")).unwrap();
         assert_eq!((s.wh, s.note), (Some((1280, 720)), None));
         assert!(choose_size("m", true, Some("4K"), Some("16:9")).unwrap().note.unwrap().contains("experimental"));
+        // 8K is a Gemini size, not a larger 4K.
+        let e = choose_size("m", true, Some("8K"), None).err().unwrap();
+        assert!(e.message.contains("sizes: 1K, 2K, 4K"), "{}", e.message);
     }
 
     #[tokio::test]

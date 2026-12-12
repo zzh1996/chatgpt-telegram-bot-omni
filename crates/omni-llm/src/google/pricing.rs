@@ -2,8 +2,8 @@
 //!
 //! Prices: <https://aistudio.google.com/docs/pricing>, fetched 2026-11-12
 //! (Gemini 4 Hydrogen and Gemini 2.5 Flash Image from the page as
-//! re-fetched 2026-11-13, Gemini 4 Neon 2026-11-19, the Gemini 4 cache
-//! writes 2026-12-12), paid tier, USD per 1M tokens, by service tier
+//! re-fetched 2026-11-13, Gemini 4 Neon 2026-11-19, Nano Banana 3 and the
+//! Gemini 4 cache writes 2026-12-12), paid tier, USD per 1M tokens, by service tier
 //! (Standard / Flex / Priority). Dated changes are applied by the date of the call (UTC):
 //! Gemini 4 doubles on 2026-12-01 (end of the introductory price), 3.8 / 3.6
 //! Flash double on 2027-01-01, Gemini 4 bills implicit cache writes from
@@ -219,6 +219,9 @@ pub fn price(model: &str, tier: Tier, now: i64) -> Option<Price> {
             Priority => ra(0.90, 1.80, 0.09, 0.18, 5.40),
         }),
         // Image models: Standard only (no Flex/Priority); images at their own output rate.
+        // Nano Banana 3 takes Flex and Priority requests (tested 2026-12-12), but the
+        // price list has Standard and Batch only.
+        "gemini-nano-banana-3" if tier == Standard => single(ri(1.50, 7.50, 30.00)),
         "gemini-nano-banana-2.1" if tier == Standard => single(ri(1.50, 7.50, 30.00)),
         "gemini-3.1-flash-image" if tier == Standard => single(ri(0.50, 3.00, 60.00)),
         "gemini-3.1-flash-lite-image" if tier == Standard => single(ri(0.25, 1.50, 30.00)),
@@ -266,8 +269,8 @@ pub struct GroundingUse {
     /// cite" while Google bills "every unique non-empty search query the model
     /// runs, including uncited queries" (the Search guide, 2026-12-12).
     pub queries: usize,
-    /// `queries` comes from the grounding metadata: a minimum (the image
-    /// models return no tool-call parts).
+    /// `queries` comes from the grounding metadata: a minimum (no tool-call
+    /// parts: the image models but Nano Banana 3, Gemini 2.5).
     pub at_least: bool,
     /// Web search sources were returned (2.5: a grounded Search prompt).
     pub web_results: bool,
@@ -304,8 +307,8 @@ fn has_modality(u: &Value, key: &str, m: &str) -> bool {
 ///
 /// Image output follows the price list: an image costs the IMAGE tokens of
 /// `candidatesTokensDetails` at the image rate (the list's per-image amounts:
-/// 1,120 tokens for a 1K image, 1,680 for 2K, 3,780 / 2,520 for 4K, 747 for
-/// 512 px, 1,290 on 2.5 Flash Image), the rest of the answer (its TEXT tokens,
+/// 1,120 tokens for a 1K image, 1,680 for 2K, 3,780 / 2,520 for 4K, 11,340
+/// for 8K, 747 for 512 px, 1,290 on 2.5 Flash Image), the rest of the answer (its TEXT tokens,
 /// or what `candidatesTokenCount` has beyond the image tokens) at the text
 /// output rate. UNVERIFIED which count Google bills: on 2026-11-12
 /// `gemini-3.1-flash-lite-image` responses reported `candidatesTokenCount` 305

@@ -20,27 +20,30 @@
 //! generation" (2026-11-13). The image models take no image count
 //! (`candidateCount` is unsupported on Gemini 3 and later; "The model won't
 //! always follow the exact number of image outputs that the user explicitly
-//! asks for"), no quality and no background option, and `imageConfig` has
-//! only `aspectRatio` and `imageSize` (no person-generation or safety
-//! setting; the adjustable safety filters are off by default since 2.5).
-//! They get no `maxOutputTokens`: the image generation guide says the Nano
-//! Banana models "don't support `generation_config.max_output_tokens`" and
-//! that it "can cause incomplete or failed requests" (2026-12-12; Nano
+//! asks for") and no quality option; `imageConfig` has `aspectRatio` and
+//! `imageSize`, and on Nano Banana 3 also `background` (no person-generation
+//! or safety setting; the adjustable safety filters are off by default since
+//! 2.5). They get no `maxOutputTokens`: the image generation guide says the
+//! Nano Banana models "don't support `generation_config.max_output_tokens`"
+//! and that it "can cause incomplete or failed requests" (2026-12-12; Nano
 //! Banana 3 answers 400 "max_output_tokens is not supported for this model").
+//! Nano Banana 3 (`gemini-nano-banana-3`, GA 2026-12-08): its model page and
+//! the image generation guide, fetched 2026-12-12.
 //! **Video generation** is not in this table: Gemini Omni Flash runs on the
 //! Interactions API ([`super::omni`]), and Veo is shut down.
 //!
-//! **Tool traces**: on Gemini 3 and 4 the built-in tools' own calls and
-//! results can come back as parts (`toolConfig.includeServerSideToolInvocations`,
-//! preview; [`ModelSpec::tool_invocations`]); Nano Banana 2.1 and 3.1 Flash
-//! Image search images as well as the web ([`ModelSpec::image_search`]).
+//! **Tool traces**: on the Gemini 3 and 4 text models and Nano Banana 3 the
+//! built-in tools' own calls and results can come back as parts
+//! (`toolConfig.includeServerSideToolInvocations`, preview;
+//! [`ModelSpec::tool_invocations`]); Nano Banana 3, 2.1 and 3.1 Flash Image
+//! search images as well as the web ([`ModelSpec::image_search`]).
 //!
 //! Ids are matched exactly: Google's ids are short and many share prefixes
 //! (`gemini-3.8-flash` vs `gemini-3.8-flash-tts`). Unknown ids get a
 //! *family* guess ([`spec`]) so that newly released models work with
 //! `allow_unlisted_models` (with a warning that limits and price are unknown).
 
-use crate::request::{RouteCaps, Tool};
+use crate::request::{Generation, RouteCaps, Tool};
 
 /// Model generation, for defaults of unknown ids and for the fee rules.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -89,6 +92,8 @@ pub struct ImageOut {
     /// The size sent when none is asked for (D79: Google's default, 1K, is
     /// not sent; a larger size at the same price is sent instead).
     pub free_size: Option<&'static str>,
+    /// `imageConfig.background` (`bg=`: auto, opaque, transparent; Nano Banana 3).
+    pub background: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -122,11 +127,14 @@ pub struct ModelSpec {
     /// (`toolCall` / `toolResponse` parts) with
     /// `toolConfig.includeServerSideToolInvocations` (preview, "Gemini 4 and
     /// Gemini 3 models": the tool-combination guide; the image models are not
-    /// named there).
+    /// named there). Of the image models Nano Banana 3 takes it (its search
+    /// calls came back as parts, tested 2026-12-12); Nano Banana 2.1 and 3.1
+    /// Flash Image answer 400 "Tool call context circulation is not enabled
+    /// for models/…" (tested 2026-12-12), and 3 Pro Image is not tried.
     pub tool_invocations: bool,
     /// Google Search for images besides web search (`googleSearch.searchTypes`:
-    /// "only available for the Gemini Nano Banana 2.1 and Gemini 3.1 Flash
-    /// Image models").
+    /// the image generation guide names Nano Banana 2.1 and 3.1 Flash Image;
+    /// Nano Banana 3's model page lists "Google Web and Image Search").
     pub image_search: bool,
     /// Service tiers besides the default (`service_tier`).
     pub tiers: &'static [&'static str],
@@ -153,10 +161,14 @@ const LEVELS_XHML: &[&str] = &["xhigh", "high", "medium", "low"];
 const LEVELS_ALL: &[&str] = &["high", "medium", "low", "minimal"];
 
 const FULL: Inputs = Inputs { image: true, pdf: true, audio: true, video: true, office: true };
-/// Nano Banana 2.1, 3.1 Flash Image, 3.1 Flash Lite Image: "Text, Image, Video, and PDF".
+/// Nano Banana 2.1, 3.1 Flash Image, 3.1 Flash Lite Image: "Text, Image, Video, and PDF";
+/// Nano Banana 3: "Text, Image, Video" (PDFs work: tested 2026-12-12). No audio.
 const IMAGE_MODEL: Inputs = Inputs { image: true, pdf: true, audio: false, video: true, office: false };
 /// Gemini 3 Pro Image: "Image and Text".
 const PRO_IMAGE: Inputs = Inputs { image: true, pdf: false, audio: false, video: false, office: false };
+
+/// `bg=` values (`imageConfig.background`: `AUTO`, `OPAQUE`, `TRANSPARENT`).
+pub const BACKGROUNDS: &[&str] = &["auto", "opaque", "transparent"];
 
 pub const RATIOS_BASE: &[&str] = &["1:1", "2:3", "3:2", "3:4", "4:3", "4:5", "5:4", "9:16", "16:9", "21:9"];
 pub const RATIOS_EXTENDED: &[&str] =
@@ -260,6 +272,25 @@ pub const MODELS: &[ModelSpec] = &[
         default_level: Some("high"),
         ..text_model("gemini-3-flash-preview", Family::Gemini3, LEVELS_ALL, false)
     },
+    // Nano Banana 3 (GA 2026-12-08): "Text, Image, Video" in (PDFs work too:
+    // tested 2026-12-12), images and text out; Search (web and image) is its only
+    // tool, and its calls come back as parts like on the text models (tested
+    // 2026-12-12); Standard tier only (Flex and Priority are accepted but have no
+    // price); up to 8K; a background option (`imageConfig.background`).
+    ModelSpec {
+        image_search: true,
+        tool_invocations: true,
+        default_level: Some("medium"),
+        ..image_model(
+            "gemini-nano-banana-3",
+            131_072,
+            65_536,
+            Thinking::Levels(&["high", "medium", "minimal"]),
+            SEARCH_ONLY,
+            IMAGE_MODEL,
+            ImageOut { sizes: &["1K", "2K", "4K", "8K"], ratios: RATIOS_EXTENDED, free_size: None, background: true },
+        )
+    },
     ModelSpec {
         image_search: true,
         default_level: Some("medium"),
@@ -270,7 +301,7 @@ pub const MODELS: &[ModelSpec] = &[
             Thinking::Levels(&["high", "medium", "minimal"]),
             SEARCH_ONLY,
             IMAGE_MODEL,
-            ImageOut { sizes: &["1K", "2K", "4K"], ratios: RATIOS_EXTENDED, free_size: None },
+            ImageOut { sizes: &["1K", "2K", "4K"], ratios: RATIOS_EXTENDED, free_size: None, background: false },
         )
     },
     ModelSpec {
@@ -283,7 +314,7 @@ pub const MODELS: &[ModelSpec] = &[
             Thinking::Levels(&["high", "minimal"]),
             SEARCH_ONLY,
             IMAGE_MODEL,
-            ImageOut { sizes: &["512", "1K", "2K", "4K"], ratios: RATIOS_EXTENDED, free_size: None },
+            ImageOut { sizes: &["512", "1K", "2K", "4K"], ratios: RATIOS_EXTENDED, free_size: None, background: false },
         )
     },
     // "Supported image_size values: 1024px (1K). (Note: 2K and 4K are unsupported)";
@@ -297,7 +328,7 @@ pub const MODELS: &[ModelSpec] = &[
             Thinking::Levels(&["high", "minimal"]),
             NO_TOOLS,
             IMAGE_MODEL,
-            ImageOut { sizes: &["1K"], ratios: RATIOS_BASE, free_size: None },
+            ImageOut { sizes: &["1K"], ratios: RATIOS_BASE, free_size: None, background: false },
         )
     },
     image_model(
@@ -308,7 +339,7 @@ pub const MODELS: &[ModelSpec] = &[
         SEARCH_ONLY,
         PRO_IMAGE,
         // 1K and 2K cost the same ($0.134, pricing page): 2K by default.
-        ImageOut { sizes: &["1K", "2K", "4K"], ratios: RATIOS_BASE, free_size: Some("2K") },
+        ImageOut { sizes: &["1K", "2K", "4K"], ratios: RATIOS_BASE, free_size: Some("2K"), background: false },
     ),
 ];
 
@@ -362,6 +393,7 @@ fn guess(model: &str) -> ModelSpec {
             sizes: &["512", "1K", "2K", "4K"],
             ratios: RATIOS_EXTENDED,
             free_size: None,
+            background: false,
         }),
         per_part_media_resolution: matches!(family, Family::Gemini4 | Family::Gemini3) && !image,
         known: false,
@@ -435,6 +467,9 @@ pub fn card(s: &ModelSpec, budget: u64) -> crate::card::ModelCard {
         if let Some(f) = o.free_size {
             c.row(OUTPUT, "default size", format!("{f} (costs the same as the smaller one)"));
         }
+        if o.background {
+            c.row(OUTPUT, "backgrounds (bg=)", BACKGROUNDS.join(", "));
+        }
     }
     let rates = |r: &Rates| {
         let mut parts = vec![format!("input {}", usd(r.input))];
@@ -488,7 +523,8 @@ pub fn card(s: &ModelSpec, budget: u64) -> crate::card::ModelCard {
     }
     match grounding {
         Some(Grounding::PerQuery(q)) if s.tools.contains(&Tool::Search) => {
-            // Without the tools' own calls (the image models) only the cited queries are known.
+            // Without the tools' own calls (the image models but Nano Banana 3) only the
+            // cited queries are known.
             let shown = if s.tool_invocations {
                 "shown after the cost"
             } else {
@@ -544,6 +580,9 @@ impl RouteCaps for Caps<'_> {
     }
     fn image_options(&self) -> bool {
         self.0.image_out.is_some()
+    }
+    fn generation(&self) -> Generation {
+        Generation { background: self.0.image_out.is_some_and(|o| o.background), ..Default::default() }
     }
     fn tiers(&self) -> Vec<String> {
         self.0.tiers.iter().map(|s| s.to_string()).collect()

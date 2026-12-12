@@ -464,7 +464,9 @@ fn size(spec: &Spec, req: &Requested, edit: bool, model: &str) -> Result<Option<
             let px = match t {
                 "1K" => 1024 * 1024,
                 "2K" => P2048,
-                _ => P4096,
+                "4K" => P4096,
+                // 8K (a Gemini size): beyond every model's range, so refused below.
+                _ => 4 * P4096,
             };
             if px > range.1 || px < range.0 / 2 {
                 return Err(err(format!(
