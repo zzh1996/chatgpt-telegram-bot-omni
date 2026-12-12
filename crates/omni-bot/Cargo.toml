@@ -39,6 +39,7 @@ grammers-mtsender = { workspace = true }
 grammers-session = { workspace = true }
 grammers-tl-types = { workspace = true }
 imagesize = "0.15"
+flate2 = "1"
 
 [dev-dependencies]
 pretty_assertions = { workspace = true }

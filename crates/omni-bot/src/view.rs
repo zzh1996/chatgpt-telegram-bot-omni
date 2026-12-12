@@ -740,18 +740,33 @@ async fn send_images_separately(
             let Ok(bytes) = app.blobs.get(blob).await else { continue };
             let ext = blob.mime.rsplit('/').next().unwrap_or("png");
             let name = format!("image-{stamp}-{idx}.{ext}");
-            let link = Link { turn_id, attempt_id: Some(attempt_id), part_index: 1000 + idx };
-            let res =
-                outbox::send_file(&app.db, bot, chat_id, reply_to, bytes.clone(), &name, &blob.mime, true, "", link)
-                    .await;
-            if let Err(e) = res {
-                warn!(error = %e, "sending image as photo failed; sending as file");
-                let link = Link { turn_id, attempt_id: Some(attempt_id), part_index: 2000 + idx };
-                if let Err(e) =
-                    outbox::send_file(&app.db, bot, chat_id, reply_to, bytes, &name, &blob.mime, false, "", link).await
-                {
-                    warn!(error = %e, "sending image failed");
+            // As a photo where Telegram takes it as one without loss (upload::not_a_photo).
+            let (bytes, why) = upload::check_photo(bytes).await;
+            if why.is_none() {
+                let link = Link { turn_id, attempt_id: Some(attempt_id), part_index: 1000 + idx };
+                let res = outbox::send_file(
+                    &app.db,
+                    bot,
+                    chat_id,
+                    reply_to,
+                    bytes.clone(),
+                    &name,
+                    &blob.mime,
+                    true,
+                    "",
+                    link,
+                )
+                .await;
+                match res {
+                    Ok(_) => continue,
+                    Err(e) => warn!(error = %e, "sending image as photo failed; sending as file"),
                 }
+            }
+            let link = Link { turn_id, attempt_id: Some(attempt_id), part_index: 2000 + idx };
+            if let Err(e) =
+                outbox::send_file(&app.db, bot, chat_id, reply_to, bytes, &name, &blob.mime, false, "", link).await
+            {
+                warn!(error = %e, "sending image failed");
             }
         }
     }

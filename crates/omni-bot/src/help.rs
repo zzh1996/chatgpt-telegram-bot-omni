@@ -324,6 +324,7 @@ const TOPICS: &[Topic] = &[
 **Options**: size `size=`, aspect ratio `ar=`, quality `q=`, how many `n=`, background `bg=`, video length `sec=`, sound `audio=`, prompt rewriting `rewrite=`. By default: the platform's default quality, size and resolution where more costs more (the answer names the options for the most), the highest where it costs the same, and no watermark. Values a model does not have are errors that list the valid ones.
 
 - A preview shows while an image is drawn. Videos are made in the background and keep going if the bot restarts.
+- Images Telegram cannot show as photos without loss (over 10 MB, very large, or with transparency) come as files.
 - Reply /raw to an answer for the original files."#,
         title_zh: "🎨 生成图片和视频",
         body_zh: r#"**在对话里画图**：有的聊天模型回答时直接画图，有的要加 `+i` 才画。回复它就能接着改图：模型能看到整段对话。
@@ -335,6 +336,7 @@ const TOPICS: &[Topic] = &[
 **选项**：尺寸 `size=`，宽高比 `ar=`，质量 `q=`，张数 `n=`，背景 `bg=`，视频长度 `sec=`，声音 `audio=`，提示词改写 `rewrite=`。默认：更高质量要多花钱时用平台默认的质量、尺寸和分辨率（回答里会写出拉到最高的选项），价格一样时用最高的，不加水印。模型没有的取值会报错，并列出可选值。
 
 - 画图过程中会先显示预览。视频在后台生成，bot 重启后也会接着生成。
+- Telegram 不能无损显示成照片的图（超过 10 MB、尺寸太大或有透明部分）作为文件发送。
 - 对回答回复 /raw，可以拿到原始文件。"#,
     },
     Topic {
