@@ -1,16 +1,20 @@
 //! Zhipu's own API on its domestic BigModel platform
 //! (`https://open.bigmodel.cn/api/paas/v4`, as in the old bot): Chat
 //! Completions; see docs/research/glm_kimi_qwen.md §0–§1. Docs re-checked
-//! 2026-11-12 (docs.bigmodel.cn `.md` pages, the chat completion OpenAPI).
+//! 2026-11-12 (docs.bigmodel.cn `.md` pages, the chat completion OpenAPI) and
+//! 2026-12-12 (GLM-5.4, web search on every chat model, files on the vision
+//! models; §1.9).
 //!
 //! - Auth: `Authorization: Bearer <key>` (the old bot signed a JWT from the
 //!   key; the current docs take the key itself).
 //! - Thinking at the highest level: `thinking.type: "enabled"` plus
-//!   `reasoning_effort: "max"` where the model has levels (GLM-5.3 family:
-//!   max/high/low, always on; GLM-5.2: max/high, `e=none` turns it off). The
-//!   other GLM-4.5+ models only have the switch.
+//!   `reasoning_effort: "max"` where the model has levels (GLM-5.4 and the
+//!   GLM-5.3 family: max/high/low, always on, so `e=none` is an error and `+l`
+//!   is `low`; GLM-5.2: max/high, `e=none` turns it off). The other GLM-4.5+
+//!   models only have the switch.
 //! - Preserved thinking: `thinking.clear_thinking: false`, so earlier turns'
-//!   reasoning stays in the context (the platform default `true` drops it).
+//!   reasoning stays in the context (the platform default before GLM-5.4,
+//!   `true`, drops it; GLM-5.4 defaults to `false`, sent all the same).
 //!   Zhipu then requires the earlier `reasoning_content` unmodified and in
 //!   order: it is replayed byte for byte for the same model.
 //! - An explicit `max_tokens` (the platform default is 64K of the 128K).
@@ -18,17 +22,22 @@
 //!   engine `search_pro` at full depth (the documented maximum of 50 results,
 //!   `content_size: "high"`), the sources returned (`search_result: true`)
 //!   ahead of the answer (`result_sequence: "before"`: the search is shown
-//!   where it happened). Only the text models take it (the vision request
-//!   schema has function tools only). The top-level `web_search[]` becomes a
+//!   where it happened). Every chat model takes it, the vision models
+//!   included (the chat API reference, re-checked 2026-12-12; live on
+//!   glm-5.3-flash). The top-level `web_search[]` becomes a
 //!   `web_search` tool call (every result verbatim; the API returns no query)
 //!   and the answer's sources. Zhipu's search-intent detection decides
 //!   whether to search: an answer without `web_search[]` says that none ran.
 //! - Assistant messages carry text only: media other models generated in
 //!   earlier turns cannot be sent (an error says what).
 //! - Media per model: JPEG/PNG images and MP4/MKV/MOV videos (as data URLs)
-//!   on the vision models; files (PDF, Word, xlsx, pptx, as `file_data`) on
-//!   the GLM-5.3-Flash family; text files are inlined (the `file` part does
-//!   not parse them, measured 2026-11-13).
+//!   on GLM-5.4 and the vision models; files (PDF, Word, xlsx, pptx, as
+//!   `file_data`) on all of them. GLM-5V-Turbo and the GLM-4.6V series cannot
+//!   take files together with images or videos in one message (their model
+//!   pages: "不支持同时理解文件、视频和图像"; live on GLM-5V-Turbo 2026-12-12:
+//!   error 1214 for one message, fine across turns): such a message is an
+//!   error before it is sent. Text files are inlined (the `file` part does not
+//!   parse them, measured 2026-11-13).
 //! - Usage on every chunk (`stream_options.chunk_include_usage`). Finishes:
 //!   `sensitive` is a content-filter stop, `network_error` a retryable
 //!   failure, `model_context_window_exceeded` a truncation (like `length`).
@@ -122,9 +131,11 @@ pub struct ModelSpec {
     pub video: bool,
     /// The `file` part (PDF, Word, xlsx, pptx, txt, jsonl).
     pub file: bool,
+    /// Files only in messages without images or videos (GLM-5V-Turbo, the
+    /// GLM-4.6V series: "不支持同时理解文件、视频和图像"; other messages of
+    /// the conversation may hold them).
+    pub files_alone: bool,
     pub thinking: Thinking,
-    /// The chat `web_search` tool (text models).
-    pub search: bool,
     /// Price tiers, first match wins; empty: not on the CN price list.
     pub prices: &'static [Tier],
 }
@@ -162,11 +173,13 @@ const TEXT: ModelSpec = ModelSpec {
     image: false,
     video: false,
     file: false,
+    files_alone: false,
     thinking: Thinking::Switch(&[]),
-    search: true,
     prices: &[],
 };
-const VISION: ModelSpec = ModelSpec { image: true, video: true, search: false, ..TEXT };
+const VISION: ModelSpec = ModelSpec { image: true, video: true, ..TEXT };
+/// Vision models that read files, but not in the same message as images or videos.
+const VISION_FILES: ModelSpec = ModelSpec { file: true, files_alone: true, ..VISION };
 const FLASH: ModelSpec = ModelSpec {
     id: "glm-5.3-flash",
     context: M1,
@@ -178,8 +191,20 @@ const FLASH: ModelSpec = ModelSpec {
 
 /// Limits from the model overview and `max_tokens` table, prices (CNY per 1M:
 /// input, output, cache hit) from the CN price page, inputs, thinking and
-/// tools from the chat completion OpenAPI: docs.bigmodel.cn, fetched 2026-11-12.
+/// tools from the chat completion OpenAPI: docs.bigmodel.cn, fetched 2026-11-12;
+/// GLM-5.4 (API since 2026-12-02) and the vision models' files 2026-12-12.
 pub const MODELS: &[ModelSpec] = &[
+    // GLM-5.4: the flagship; images, videos and files, mixed freely (live 2026-12-12).
+    ModelSpec {
+        id: "glm-5.4",
+        context: M1,
+        image: true,
+        video: true,
+        file: true,
+        thinking: Thinking::Always(E53),
+        prices: &[flat(8.0, 28.0, 2.0)],
+        ..TEXT
+    },
     ModelSpec { id: "glm-5.3", context: M1, thinking: Thinking::Always(E53), prices: &[flat(8.0, 28.0, 2.0)], ..TEXT },
     FLASH,
     ModelSpec { id: "glm-5.3-flashx", prices: &[flat(2.0, 7.0, 0.57)], ..FLASH },
@@ -188,7 +213,7 @@ pub const MODELS: &[ModelSpec] = &[
     ModelSpec { id: "glm-5.1", prices: &[short(6.0, 24.0, 1.3), flat(8.0, 28.0, 2.0)], ..TEXT },
     ModelSpec { id: "glm-5-turbo", prices: &[short(5.0, 22.0, 1.2), flat(7.0, 26.0, 1.8)], ..TEXT },
     ModelSpec { id: "glm-5", prices: &[short(4.0, 18.0, 1.0), flat(6.0, 22.0, 1.5)], ..TEXT },
-    ModelSpec { id: "glm-5v-turbo", prices: &[short(5.0, 22.0, 1.2), flat(7.0, 26.0, 1.8)], ..VISION },
+    ModelSpec { id: "glm-5v-turbo", prices: &[short(5.0, 22.0, 1.2), flat(7.0, 26.0, 1.8)], ..VISION_FILES },
     ModelSpec {
         id: "glm-4.7",
         prices: &[short_reply(2.0, 8.0, 0.4), short(3.0, 14.0, 0.6), flat(4.0, 16.0, 0.8)],
@@ -201,16 +226,17 @@ pub const MODELS: &[ModelSpec] = &[
         context: 131_072,
         max_output: 32_768,
         prices: &[short(1.0, 3.0, 0.2), flat(2.0, 6.0, 0.4)],
-        ..VISION
+        ..VISION_FILES
     },
+    // FlashX and Flash: files as their pages document them (not tried live).
     ModelSpec {
         id: "glm-4.6v-flashx",
         context: 131_072,
         max_output: 32_768,
         prices: &[short(0.15, 1.5, 0.03), flat(0.3, 3.0, 0.03)],
-        ..VISION
+        ..VISION_FILES
     },
-    ModelSpec { id: "glm-4.6v-flash", context: 131_072, max_output: 32_768, prices: &[FREE], ..VISION },
+    ModelSpec { id: "glm-4.6v-flash", context: 131_072, max_output: 32_768, prices: &[FREE], ..VISION_FILES },
     ModelSpec {
         id: "glm-4.5-air",
         context: 131_072,
@@ -238,13 +264,11 @@ fn card(s: &'static ModelSpec) -> crate::card::ModelCard {
         Thinking::Switch(_) => "on by default (e=none turns it off)",
     };
     c.row(REASONING, "thinking", thinking);
-    if s.search {
-        c.row(
-            TOOLS,
-            "+s",
-            format!("web_search with {SEARCH_ENGINE}, {SEARCH_COUNT} results, content {SEARCH_CONTENT_SIZE}"),
-        );
-    }
+    c.row(
+        TOOLS,
+        "+s",
+        format!("web_search with {SEARCH_ENGINE}, {SEARCH_COUNT} results, content {SEARCH_CONTENT_SIZE}"),
+    );
     let mut takes = vec!["text files (inline)"];
     for (on, what) in [(s.image, "images"), (s.video, "video"), (s.file, "PDF, Word, xlsx, pptx, txt and jsonl files")]
     {
@@ -253,6 +277,9 @@ fn card(s: &'static ModelSpec) -> crate::card::ModelCard {
         }
     }
     c.row(INPUT, "takes", takes.join(", "));
+    if s.files_alone {
+        c.row(INPUT, "files", "not in the same message as images or videos");
+    }
     if s.prices.is_empty() {
         c.row(PRICE, "tokens", "not on the CN price list (cost unknown)");
     }
@@ -265,9 +292,7 @@ fn card(s: &'static ModelSpec) -> crate::card::ModelCard {
         };
         c.row(PRICE, when, card::token_price(Currency::Cny, &t.price));
     }
-    if s.search {
-        c.row(PRICE, "+s web search", format!("{} per search", card::cny(SEARCH_CNY)));
-    }
+    c.row(PRICE, "+s web search", format!("{} per search", card::cny(SEARCH_CNY)));
     c
 }
 
@@ -278,7 +303,7 @@ impl RouteCaps for Caps {
         NAME
     }
     fn tool(&self, tool: Tool) -> bool {
-        tool == Tool::Search && self.0.is_none_or(|s| s.search)
+        tool == Tool::Search
     }
     fn efforts(&self) -> Option<Vec<String>> {
         let levels = self.0.map_or(UNKNOWN_EFFORTS, |s| s.thinking.efforts());
@@ -370,12 +395,6 @@ impl Provider for Zhipu {
         let model = input.model;
         let spec = model_spec(model);
         let search = req.tools.contains(&Tool::Search);
-        if search && spec.is_some_and(|s| !s.search) {
-            return Err(LlmError::request(format!(
-                "`{model}` has no web search (`+s`) via Zhipu BigModel: the chat `web_search` tool is documented for \
-                 the text models only (glm-5.3, glm-5.2, …), not for the vision models"
-            )));
-        }
         request::validate(model, &req, &Caps(spec)).map_err(LlmError::request)?;
         let level_note = request::resolve_reasoning(model, &mut req, &Caps(spec)).map_err(LlmError::request)?;
 
@@ -584,16 +603,25 @@ fn extension(name: &str) -> String {
 
 /// What a model takes, for error messages.
 fn takes(spec: &ModelSpec) -> &'static str {
-    match (spec.image, spec.file) {
-        (false, _) => "text only",
-        (true, false) => "text, images and videos",
-        (true, true) => "text, images, videos and files",
+    match (spec.image, spec.file, spec.files_alone) {
+        (false, _, _) => "text only",
+        (true, false, _) => "text, images and videos",
+        (true, true, false) => "text, images, videos and files",
+        (true, true, true) => "text, images, videos and files (files not in a message with images or videos)",
     }
 }
 
 fn no_input(model: &str, what: &str, name: &str, spec: Option<&ModelSpec>) -> LlmError {
     let takes = spec.map(|s| format!(": it takes {}", takes(s))).unwrap_or_default();
     LlmError::request(format!("`{model}` does not take {what} input via Zhipu BigModel ({name}){takes}"))
+}
+
+/// "an image (photo.jpg)", or "an image" for a part without a file name.
+fn described(what: &str, part: &Part) -> String {
+    match part {
+        Part::Image { filename: Some(n), .. } | Part::File { filename: Some(n), .. } => format!("{what} ({n})"),
+        _ => what.to_string(),
+    }
 }
 
 /// Word, Excel and PowerPoint files the `file` part takes (doc/docx, xlsx, pptx).
@@ -639,6 +667,9 @@ async fn chat_messages(
             },
             Role::User => {
                 let mut content: Vec<Value> = Vec::new();
+                // The message's first file and first image or video, for the models
+                // that cannot take both in one message.
+                let (mut a_file, mut a_visual): (Option<String>, Option<String>) = (None, None);
                 for part in &turn.parts {
                     let (blob, name, class) = match part {
                         Part::Text { text, .. } => {
@@ -672,6 +703,7 @@ async fn chat_messages(
                             }
                             let url = data_url(blobs, blob).await?;
                             content.push(json!({"type": "image_url", "image_url": {"url": url}}));
+                            a_visual.get_or_insert_with(|| described("an image", part));
                         }
                         MediaClass::Video => {
                             if !video {
@@ -686,6 +718,7 @@ async fn chat_messages(
                             }
                             let url = data_url(blobs, blob).await?;
                             content.push(json!({"type": "video_url", "video_url": {"url": url}}));
+                            a_visual.get_or_insert_with(|| described("a video", part));
                         }
                         MediaClass::Pdf | MediaClass::Document => {
                             if class == MediaClass::Document && !native_document(mime, name) {
@@ -699,6 +732,7 @@ async fn chat_messages(
                                 return Err(no_input(model, what, name, spec));
                             }
                             content.push(file_part(data_url(blobs, blob).await?, name));
+                            a_file.get_or_insert_with(|| described("a file", part));
                         }
                         // Inlined verbatim as a separate part: the `file` part does not
                         // parse text files although the docs list txt and jsonl (measured
@@ -710,6 +744,15 @@ async fn chat_messages(
                             return Err(LlmError::request(format!("unsupported file type {mime} ({name})")));
                         }
                     }
+                }
+                if spec.is_some_and(|s| s.files_alone)
+                    && let (Some(f), Some(v)) = (&a_file, &a_visual)
+                {
+                    return Err(LlmError::request(format!(
+                        "`{model}` cannot take files together with images or videos in one message via Zhipu \
+                         BigModel (its model page: they are not understood together); this message has {f} and \
+                         {v}: send them in separate messages"
+                    )));
                 }
                 // A single text part is sent as a plain string (the text models' documented form).
                 if content.len() == 1 && content[0]["type"] == "text" {
@@ -1068,6 +1111,13 @@ mod tests {
         // Smaller limits per model.
         let p = prepare("glm-4.6v", &[], &h).await.unwrap();
         assert_eq!(p.body["max_tokens"], 32_768);
+        // GLM-5.4: max (its default and recommended level), the whole 128K output (the
+        // platform default is 64K), `clear_thinking: false` (its default, sent all the same).
+        let p = prepare("glm-5.4", &[], &h).await.unwrap();
+        assert_eq!(p.body["thinking"], json!({"type": "enabled", "clear_thinking": false}));
+        assert_eq!(p.body["reasoning_effort"], "max");
+        assert_eq!(p.body["max_tokens"], 131_072);
+        assert!(p.notes.is_empty() && p.warnings.is_empty(), "{:?} {:?}", p.notes, p.warnings);
     }
 
     #[tokio::test]
@@ -1079,6 +1129,14 @@ mod tests {
         assert!(e.message.contains("cannot turn reasoning off"), "{}", e.message);
         let e = prepare("glm-5.3", &[kv("e", "xhigh")], &h).await.unwrap_err();
         assert!(e.message.contains("levels: max, high, low"), "{}", e.message);
+        // GLM-5.4 always thinks (live: `disabled` is a 400, code 1210): e=none is an error, +l
+        // the lowest level.
+        let e = prepare("glm-5.4", &[kv("e", "none")], &h).await.unwrap_err();
+        assert!(e.message.contains("cannot turn reasoning off"), "{}", e.message);
+        let p = prepare("glm-5.4", &[flag("l")], &h).await.unwrap();
+        assert_eq!(p.body["thinking"], json!({"type": "enabled", "clear_thinking": false}));
+        assert_eq!(p.body["reasoning_effort"], "low");
+        assert_eq!(prepare("glm-5.4", &[kv("e", "high")], &h).await.unwrap().body["reasoning_effort"], "high");
         // GLM-5.2: max/high, or off.
         let p = prepare("glm-5.2", &[kv("e", "high")], &h).await.unwrap();
         assert_eq!(p.body["reasoning_effort"], "high");
@@ -1110,8 +1168,12 @@ mod tests {
         );
         assert_eq!(p.settings, vec!["effort max", "web search (search_pro, count 50, content_size high)"]);
         assert_eq!(p.applied.last().unwrap().source, "option");
+        // Every chat model searches, the vision models included (live on glm-5.3-flash).
+        for model in ["glm-5.4", "glm-5.3-flash", "glm-5v-turbo", "glm-4.6v", "glm-4.6v-flash", "glm-4.5-air"] {
+            let p = prepare(model, &[flag("s")], &h).await.unwrap();
+            assert_eq!(p.body["tools"][0]["type"], "web_search", "{model}");
+        }
         let cases: &[(&str, &[OptionToken], &str)] = &[
-            ("glm-5.3-flash", &[flag("s")], "documented for the text models only"),
             ("glm-5.3", &[flag("c")], "has no code execution"),
             ("glm-5.3", &[flag("u")], "has no URL fetching"),
             ("glm-5.3", &[kv("p", "z-ai")], "does not apply to Zhipu BigModel"),
@@ -1233,9 +1295,50 @@ mod tests {
         );
         let e = run("glm-5.3", user(vec![file(&pdf, "a.pdf")])).await.unwrap_err();
         assert!(e.message.contains("does not take PDF input"), "{}", e.message);
-        // Vision models without file input.
-        let e = run("glm-4.6v", user(vec![file(&pdf, "a.pdf")])).await.unwrap_err();
-        assert!(e.message.contains("it takes text, images and videos"), "{}", e.message);
+        // GLM-5.4 takes them all, mixed in one message (live 2026-12-12).
+        let p = run("glm-5.4", h.clone()).await.unwrap();
+        let types: Vec<&str> =
+            p.body["messages"][0]["content"].as_array().unwrap().iter().map(|c| c["type"].as_str().unwrap()).collect();
+        assert_eq!(types, ["text", "image_url", "video_url", "file", "text", "text"]);
+        // GLM-5V-Turbo and the GLM-4.6V series read files (live 2026-12-12 on all four: a base64
+        // PDF as `file_data`), but not together with images or videos in one message (live on
+        // glm-5v-turbo: code 1214 "不支持同时理解文档、视频和图像"): an error before sending. Across
+        // turns they mix (live on glm-5v-turbo: a PDF, an answer, then an image; both were used).
+        for model in ["glm-5v-turbo", "glm-4.6v", "glm-4.6v-flashx", "glm-4.6v-flash"] {
+            let p = run(model, user(vec![Part::text("x"), file(&pdf, "a.pdf")])).await.unwrap();
+            assert_eq!(p.body["messages"][0]["content"][1]["file"]["filename"], "a.pdf", "{model}");
+            assert!(run(model, user(vec![image(&img), file(&txt, "notes.txt")])).await.is_ok(), "text files inline");
+            let e = run(model, user(vec![file(&pdf, "a.pdf"), image(&img)])).await.unwrap_err();
+            assert_eq!(
+                e.message,
+                format!(
+                    "`{model}` cannot take files together with images or videos in one message via Zhipu \
+                     BigModel (its model page: they are not understood together); this message has a file \
+                     (a.pdf) and an image: send them in separate messages"
+                )
+            );
+            let e = run(model, user(vec![file(&mp4, "clip.mp4"), Part::text("and"), file(&pdf, "a.pdf")]))
+                .await
+                .unwrap_err();
+            assert!(e.message.ends_with("has a file (a.pdf) and a video (clip.mp4): send them in separate messages"));
+            let mut h = user(vec![file(&pdf, "a.pdf")]);
+            h.push(Turn::assistant_text("a summary"));
+            h.extend(user(vec![image(&img), file(&mp4, "clip.mp4")]));
+            let p = run(model, h).await.unwrap();
+            let m = &p.body["messages"];
+            assert_eq!(m[0]["content"][0]["file"]["filename"], "a.pdf", "{model}");
+            assert_eq!(
+                (m[2]["content"][0]["type"].as_str(), m[2]["content"][1]["type"].as_str()),
+                (Some("image_url"), Some("video_url"))
+            );
+        }
+        // Text-only models say what they take.
+        let e = run("glm-4.7", user(vec![file(&pdf, "a.pdf")])).await.unwrap_err();
+        assert!(
+            e.message.contains("does not take PDF input via Zhipu BigModel (a.pdf): it takes text only"),
+            "{}",
+            e.message
+        );
         // Formats and kinds Zhipu does not take.
         let e = run("glm-5.3-flash", user(vec![image(&webp)])).await.unwrap_err();
         assert!(e.message.contains("JPEG and PNG images, not image/webp"), "{}", e.message);
@@ -1465,8 +1568,10 @@ mod tests {
             ..Default::default()
         };
         let cost = |model: &str, u: &Usage| estimate_cost(model, u, 0, 1.0).unwrap();
-        // glm-5.3: 1M input with 0.4M hits, 0.1M output = 0.6 × 8 + 0.4 × 2 + 0.1 × 28 CNY.
+        // glm-5.3 and glm-5.4: 1M input with 0.4M hits, 0.1M output = 0.6 × 8 + 0.4 × 2 + 0.1 × 28 CNY.
         assert!((cost("glm-5.3", &u(1_000_000, 400_000, 100_000)) - 8.4).abs() < 1e-9);
+        assert!((cost("glm-5.4", &u(1_000_000, 400_000, 100_000)) - 8.4).abs() < 1e-9);
+        assert!((estimate_cost("glm-5.4", &u(0, 0, 0), 2, 1.0).unwrap() - 0.06).abs() < 1e-12, "searches");
         // glm-5.1 by input length.
         assert!((cost("glm-5.1", &u(31_999, 0, 0)) - 31_999.0 * 6.0 / 1e6).abs() < 1e-12);
         assert!((cost("glm-5.1", &u(32_000, 0, 0)) - 32_000.0 * 8.0 / 1e6).abs() < 1e-12);
@@ -1482,13 +1587,28 @@ mod tests {
     #[test]
     fn model_table() {
         let s = model_spec("glm-5.3").unwrap();
-        assert_eq!((s.context, s.max_output, s.image, s.search), (M1, 131_072, false, true));
+        assert_eq!((s.context, s.max_output, s.image, s.file), (M1, 131_072, false, false));
         assert!(!s.thinking.can_disable());
+        let s = model_spec("glm-5.4").unwrap();
+        assert_eq!(
+            (s.context, s.max_output, s.image, s.video, s.file, s.files_alone),
+            (M1, 131_072, true, true, true, false)
+        );
+        assert_eq!(s.thinking, Thinking::Always(&["max", "high", "low"]));
         let f = model_spec("glm-5.3-flash").unwrap();
-        assert_eq!((f.image, f.video, f.file, f.search), (true, true, true, false));
+        assert_eq!((f.image, f.video, f.file, f.files_alone), (true, true, true, false));
         assert_eq!(model_spec("glm-5.2").unwrap().thinking, Thinking::Switch(&["max", "high"]));
         assert!(MODELS.iter().all(|m| m.max_output <= 131_072 && m.context >= m.max_output));
-        assert!(MODELS.iter().filter(|m| m.image).all(|m| !m.search));
+        // Only models that take files and images can be told to keep them apart.
+        assert!(MODELS.iter().filter(|m| m.files_alone).all(|m| m.file && m.image));
+        // Every chat model searches; the card says how, and when files must go alone.
+        for m in MODELS {
+            assert!(Caps(Some(m)).tool(Tool::Search), "{}", m.id);
+            assert!(card(m).get(crate::card::TOOLS, "+s").is_some(), "{}", m.id);
+        }
+        let c = card(model_spec("glm-4.6v").unwrap());
+        assert_eq!(c.get(crate::card::INPUT, "files"), Some("not in the same message as images or videos"));
+        assert!(card(model_spec("glm-5.4").unwrap()).get(crate::card::INPUT, "files").is_none());
     }
 
     /// One HTTP exchange on a local port: returns the base URL and a handle

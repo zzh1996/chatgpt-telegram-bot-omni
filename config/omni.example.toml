@@ -288,6 +288,9 @@ spec = "deepseek:deepseek-flash"
 # Zhipu GLM (old `glm` branch)
 [[aliases]]
 name = "z"
+spec = "zhipu:glm-5.4"
+[[aliases]]
+name = "z53"
 spec = "zhipu:glm-5.3"
 [[aliases]]
 name = "zf"
@@ -547,6 +550,9 @@ name = "odf"
 spec = "openrouter:deepseek/deepseek-v4.1-flash-1017"
 [[aliases]]
 name = "oz"
+spec = "openrouter:z-ai/glm-5.4"
+[[aliases]]
+name = "oz53"
 spec = "openrouter:z-ai/glm-5.3"
 [[aliases]]
 name = "ozf"

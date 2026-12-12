@@ -82,6 +82,7 @@ Models [glm-cnover](https://docs.bigmodel.cn/cn/guide/start/model-overview), [gl
 
 | model id | ctx / max out | input | thinking | CN ¥/M in·out·cache-hit | Intl $/M in·cached·out |
 |---|---|---|---|---|---|
+| `glm-5.4` (added 2026-12-12, §1.9) | 1M / 128K | text, image, video, file | forced; `reasoning_effort` low/high/max | 8·28·2 | not checked |
 | `glm-5.3` | 1M / 128K | text only | forced; `reasoning_effort` low/high/max | 8·28·2 | 1.4·0.26·4.4 |
 | `glm-5.3-flash` / `-flashx` / `-flashx-legal` | 1M / 128K | text, image, video, file | forced | 0.8·2.8·0.23 / 2·7·0.57 / 2·7·0.57 | 0.15·0.03·0.50 / 0.37·0.075·1.25 / = flashx |
 | `glm-5.2` | 1M / 128K | text | default on, can disable | 8·28·2 | 1.4·0.26·4.4 |
@@ -157,7 +158,7 @@ GLM-4.7+ allows a per-request `thinking.type` toggle within one conversation [gl
 | `search_prompt` | default ends "State the answer directly without citing data sources", so there are no inline citations unless overridden | [glm-zchat] |
 
 - **Response:** top-level `web_search: [{title, content, link, media, icon, refer:"ref_1", publish_date}]` [glm-cnchat], [glm-zws]. Its position in a *stream* is not in the chunk schema (**UNVERIFIED**).
-- **Model support:** examples use `glm-4-air`. GLM-5.x model pages don't list web search, so chat web_search on GLM-5.x is **UNVERIFIED** [glm-cnws], [glm-c52].
+- **Model support:** examples use `glm-4-air`. GLM-5.x model pages don't list web search, so chat web_search on GLM-5.x is **UNVERIFIED** [glm-cnws], [glm-c52]. *Settled 2026-12-12 (§1.9): every chat model takes it, the vision models included.*
 - **Doc contradiction:** Z.ai's `tools` text says "Currently, only functions are supported" while listing the retrieval and web_search schemas [glm-zchat].
 - **Pricing:** CN `search_std` ¥0.01, `search_pro` ¥0.03, `search_pro_sogou`/`search_pro_quark` ¥0.05 per search [glm-cnprice], [glm-cnws]; intl "Web Search $0.01 / use" [glm-zprice].
 - **Responses API search:** bare `{"type":"web_search"}`. Output item `web_search_call{action:{type:"search",queries[],source[]},result[]}`. Stream events `response.web_search_call.in_progress|searching|completed` [glm-respref].
@@ -167,7 +168,7 @@ GLM-4.7+ allows a per-request `thinking.type` toggle within one conversation [gl
   - **No code-interpreter chat tool** (a `code-interpreter` Files purpose exists) [glm-cnfile].
 
 ### 1.4 Multimodal input
-Vision models: `glm-5.3-flash*`, `glm-5v-turbo`, `glm-4.6v*`, `glm-4.5v`, `glm-4.1v-thinking-*`, `glm-4v-flash`. `glm-5.3` and `glm-5.2` are text-only [glm-z53], [glm-c52].
+Vision models: `glm-5.3-flash*`, `glm-5v-turbo`, `glm-4.6v*`, `glm-4.5v`, `glm-4.1v-thinking-*`, `glm-4v-flash`; since 2026-12 also the flagship `glm-5.4` (§1.9). `glm-5.3` and `glm-5.2` are text-only [glm-z53], [glm-c52].
 
 | part | shape | limits | src |
 |---|---|---|---|
@@ -177,7 +178,7 @@ Vision models: `glm-5.3-flash*`, `glm-5v-turbo`, `glm-4.6v*`, `glm-4.5v`, `glm-4
 | audio (CN `glm-4-voice`) | `{"type":"input_audio","input_audio":{"data":"<b64>","format":"wav"\|"mp3"}}` | ≤10 min | [glm-cnchat] |
 
 - **Files:** `file_id` comes from `POST /paas/v4/files` (CN purposes `batch|code-interpreter|agent|voice-clone-input|user_data`; intl `user_data|agent`). Zhipu parses files server-side [glm-cnfile], [glm-zoas].
-- **Tools on vision models:** only 5.3-Flash, 4.6V and AutoGLM-Phone accept `tools` [glm-cnchat].
+- **Tools on vision models:** only 5.3-Flash, 4.6V and AutoGLM-Phone accept `tools` [glm-cnchat]. *No longer so for `web_search` (2026-12-12, §1.9).*
 - **Responses parts:** `input_text`, `input_image{image_url}`, `input_file{file_data|file_url}` [glm-respref].
 
 ### 1.5 Other parameters, JSON mode, caching
@@ -253,6 +254,48 @@ Live probes by the research agent (no or invalid key, 2026-11-11):
 - **Responses:** `store:true` then `GET /v1/responses/{id}`. No stream replay (`starting_after`), no background mode, no cancel [glm-respget](https://docs.bigmodel.cn/api-reference/response/查询-response), [glm-resp].
 - **No GLM surface documents stream resume.** Fallbacks: CN async chat (non-streamed) or re-send; `request_id` idempotency is **UNVERIFIED**.
 
+### 1.9 Update 2026-12-12
+Re-checked on 2026-12-12: the new-releases page, the GLM-5.4, GLM-5V-Turbo, GLM-4.6V, GLM-4.6V-Flash and GLM-5.3-Flash model pages, pricing, and the chat API reference [glm-cnchat]. **Live** marks the owner's own requests that day on `open.bigmodel.cn`.
+
+**GLM-5.4, the new flagship.** It was announced 2026-11-23, and its API went live 2026-12-02 [glm-cnnew], [glm-c54].
+- **Limits:** 1M context, 128K output (131,072; the `max_tokens` default is 65,536).
+- **Input:** text, images (URL or base64), video and files ("视频、图像、文本、文件"); no audio.
+  - **Live:** a base64 image, a base64 video, a PDF as `file_data`, and a PDF plus an image in one message all work.
+- **Thinking:** always on ("thinking.type 仅支持 enabled").
+  - **Live:** `{"type":"disabled"}` is a 400 with code 1210: "该模型始终思考，不支持关闭思考；请使用 low、high 或 max。"
+  - `reasoning_effort` is low, high or max, defaulting to max, which is also what the model page recommends. The same three levels and default apply to GLM-5.3 and the 5.3-Flash family [glm-cnchat].
+- **`clear_thinking`:** "`GLM-5.4` 及以上模型默认为 `false`，其它模型默认为 `true`" [glm-cnchat]. The bot sends `false` to every model anyway.
+- **Tools:** function calling and `web_search`.
+  - **Live:** `web_search` returned 10 results.
+- **Price (CN, ¥ per 1M):** 8 input, 28 output, 2 cache hit, with no tiers; cache storage is free for now. Search with `search_pro` is ¥0.03 per search, as on other models.
+- **The bot:** `glm-5.4` is in the table (images, videos and files, mixed freely; max effort; `e=none` is an error and `+l` means `low`).
+- **Prefixes:** `z` now points to `zhipu:glm-5.4` (`z53` is GLM-5.3), and `oz` to `openrouter:z-ai/glm-5.4` (`oz53` is GLM-5.3). The OpenRouter endpoint of the official provider is `z-ai/fp8`; a request pinned to `z-ai` worked live.
+
+**Web search on the vision models.** The chat API reference now describes `tools` for chat in general ("支持函数调用、知识库检索和网络搜索"), with no list of models. This replaces §1.4's "only 5.3-Flash, 4.6V and AutoGLM-Phone accept `tools`" and the bot's old reading that the vision schema took function tools only.
+- **Live:** `glm-5.3-flash` with `+s` returned 10 results, and so did `glm-5v-turbo` with `web_search`.
+- The bot now offers `+s` on every chat model.
+- `count` is still documented as 1–50 (default 10). **UNVERIFIED** whether the bot's `count: 50` is honoured: the live searches (GLM-5.4, GLM-5.3-Flash) reported 10 results each.
+
+**Files on the vision models.** The input of GLM-5V-Turbo and of the whole GLM-4.6V series (4.6V, FlashX, and Flash on its own page) is listed as "视频、图像、文本、文件" [glm-c5v], [glm-c46v], [glm-c46vf]. Each of these pages adds, under multimodal understanding, "不支持同时理解文件、视频和图像"; the GLM-5.3-Flash page has no such sentence.
+- **Live:** all four read a base64 PDF sent as `{"type":"file","file":{"file_data":"data:application/pdf;base64,…","filename":"…"}}` and answered correctly (`glm-5v-turbo`, `glm-4.6v`, `glm-4.6v-flashx`, `glm-4.6v-flash`).
+- **Live, the limit is per message:** on `glm-5v-turbo`, a PDF (`file_data`) and an image in the same user message are a 400 with code 1214, "不支持同时理解文档、视频和图像". The PDF in the first user message, an assistant reply, then the image in the second user message are a 200, and the answer used both.
+- **The bot:**
+  - Files are on for GLM-5V-Turbo and the whole GLM-4.6V series.
+  - On those four, a user message holding files together with images or videos is refused before it is sent, naming one of each. Files and images or videos in different messages of a conversation go through.
+  - **UNVERIFIED** on the three GLM-4.6V models: that they too take the mix across messages. Only `glm-5v-turbo` was tried; their pages carry the same sentence, so the bot treats them alike.
+- **Audio:** only `glm-4-voice` takes `input_audio` [glm-cnchat], and it is not in the bot's table. No chat model in the table documents audio input.
+
+**Billing of cancelled streams** [glm-cnchat]:
+- "对于按 Token 计费的请求，客户端主动取消或断开连接后，已产生的输入和输出用量仍会正常计费。" Input and the output generated so far are billed after a client cancels or disconnects.
+- "中断时可能无法收到最终统计，未收到 `usage` 不代表不计费". With `chunk_include_usage` the usage is cumulative per chunk ("累计值不能逐块相加").
+- So the last running usage the bot saw before a cancel can be lower than what is billed, and so can the cost shown for a cancelled answer.
+
+[glm-cnnew]: https://docs.bigmodel.cn/cn/update/new-releases
+[glm-c54]: https://docs.bigmodel.cn/cn/guide/models/glm-5.4
+[glm-c5v]: https://docs.bigmodel.cn/cn/guide/models/vlm/glm-5v-turbo
+[glm-c46v]: https://docs.bigmodel.cn/cn/guide/models/vlm/glm-4.6v
+[glm-c46vf]: https://docs.bigmodel.cn/cn/guide/models/free/glm-4.6v-flash
+
 [glm-zchat]: https://docs.z.ai/api-reference/llm/chat-completion
 [glm-cnchat]: https://docs.bigmodel.cn/api-reference/模型-api/对话补全
 [glm-zapi]: https://docs.z.ai/api-reference/introduction
@@ -278,6 +321,8 @@ Live probes by the research agent (no or invalid key, 2026-11-11):
 [glm-keys]: https://docs.z.ai/devpack/notice/api-key-management
 
 ## 2. Moonshot Kimi (Kimi Open Platform)
+*Re-checked 2026-12-12: nothing changed since these notes, except that `GET /v1/models` now settles the highspeed model's vision (§2.1).*
+
 **Docs have moved.**
 - Docs now live at **platform.kimi.com/docs** (CN) and **platform.kimi.ai/docs** (intl). `platform.moonshot.{cn,ai}/docs/*` 301-redirects there (checked: `platform.moonshot.ai/docs/api/chat` → `platform.kimi.ai/docs/api/chat`).
 - **API hosts are unchanged:** `api.moonshot.cn` / `api.moonshot.ai` [k-overview-cn](https://platform.kimi.com/docs/api/overview.md), [k-overview].
@@ -302,7 +347,7 @@ Models [k-models](https://platform.kimi.ai/docs/models.md), [k-models-cn](https:
 | Model | Status | Context | Thinking | Vision |
 |---|---|---|---|---|
 | `kimi-k3.1-pro` | current flagship | 1,048,576 | always on | image + video [k-vision] |
-| `kimi-k3.1-pro-highspeed` | current, 2–3× faster | 1,048,576 | always on | **UNVERIFIED** (not in vision guide; check `supports_image_in`) |
+| `kimi-k3.1-pro-highspeed` | current, 2–3× faster | 1,048,576 | always on | **UNVERIFIED** (not in vision guide; check `supports_image_in`). *Settled 2026-12-12: `GET /v1/models` reports `supports_video_in: true` for it* |
 | `kimi-k3` | current (previous flagship) | 1,048,576 | always on | image + video |
 | `kimi-k2.7-code` (+`-highspeed`) | closed to users registered after Nov 1; retiring end of Dec 2026 | 262,144 | always on | image + video |
 | `kimi-k2.6` | same status as k2.7-code | 262,144 | on by default, can be disabled | image + video |
