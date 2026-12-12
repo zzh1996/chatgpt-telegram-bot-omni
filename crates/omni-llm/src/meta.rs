@@ -367,7 +367,10 @@ fn s<'a>(v: &'a Map<String, Value>, path: &[&str]) -> Option<&'a str> {
 
 /// `requested` and `served` name the same model: equal, or `served` is the
 /// requested id plus a date/version (`gpt-5.4-nano-2026-03-17`,
-/// `claude-x-20261001`, `doubao-seed-2-0-pro-260215`) or a "latest" suffix.
+/// `claude-x-20261001`, `doubao-seed-2-0-pro-260215`) or a "latest" suffix,
+/// or the requested id's six-digit date written with the century (Ark serves
+/// `doubao-seedream-4-0-260415` as `doubao-seedream-4-0-20260415`, an id it
+/// lists for the same model).
 pub fn same_model(requested: &str, served: &str) -> bool {
     let norm = |m: &str| {
         let m = m.strip_prefix("models/").unwrap_or(m);
@@ -375,6 +378,13 @@ pub fn same_model(requested: &str, served: &str) -> bool {
     };
     let (r, sv) = (norm(requested), norm(served));
     if r == sv {
+        return true;
+    }
+    if let Some((base, date)) = r.rsplit_once('-')
+        && date.len() == 6
+        && date.bytes().all(|b| b.is_ascii_digit())
+        && sv.strip_prefix(base).and_then(|x| x.strip_prefix("-20")) == Some(date)
+    {
         return true;
     }
     let Some(rest) = sv.strip_prefix(&r).and_then(|x| x.strip_prefix(['-', '@', ':'])) else { return false };
@@ -680,6 +690,28 @@ mod tests {
             Some("wan3.0-video")
         );
         assert_eq!(task("wan3.0-video-prime").served(&json!({}), "wan3.0-video-prime").model, None);
+    }
+
+    /// Ark answers Seedream 4.0 `…-260415` with the id it also lists for it,
+    /// `…-20260415`: the same date with the century, not another model.
+    #[test]
+    fn a_date_with_its_century_is_the_same_model() {
+        assert!(same_model("doubao-seedream-4-0-260415", "doubao-seedream-4-0-20260415"));
+        assert!(!same_model("doubao-seedream-4-0-260415", "doubao-seedream-4-0-20260416"));
+        assert!(!same_model("doubao-seedream-4-0-260415", "doubao-seedream-4-5-20260415"));
+        assert!(!same_model("doubao-seedream-4-0-260415", "doubao-seedream-4-0-19260415"));
+        let c = feed(
+            "ark.images",
+            &[
+                json!({"type": "image_generation.completed", "model": "doubao-seedream-4-0-20260415", "created": 2, "usage": {"generated_images": 1}}),
+            ],
+            &[],
+        );
+        assert_eq!(c.served(&json!({}), "doubao-seedream-4-0-260415").model, None);
+        assert_eq!(
+            c.served(&json!({}), "doubao-seedream-5-5-261028").model.as_deref(),
+            Some("doubao-seedream-4-0-20260415")
+        );
     }
 
     #[test]
