@@ -282,7 +282,7 @@ Re-checked on 2026-12-12: the new-releases page, the GLM-5.4, GLM-5V-Turbo, GLM-
 - **The bot:**
   - Files are on for GLM-5V-Turbo and the whole GLM-4.6V series.
   - On those four, a user message holding files together with images or videos is refused before it is sent, naming one of each. Files and images or videos in different messages of a conversation go through.
-  - **UNVERIFIED** on the three GLM-4.6V models: that they too take the mix across messages. Only `glm-5v-turbo` was tried; their pages carry the same sentence, so the bot treats them alike.
+  - **Live on `glm-4.6v`** (the same evening, through the bot): a PDF in one turn and a photo in the next both went through and were answered. `glm-4.6v-flash` and `-flashx` are not tried across turns; their pages carry the same sentence, so the bot treats them alike.
 - **Audio:** only `glm-4-voice` takes `input_audio` [glm-cnchat], and it is not in the bot's table. No chat model in the table documents audio input.
 
 **Billing of cancelled streams** [glm-cnchat]:

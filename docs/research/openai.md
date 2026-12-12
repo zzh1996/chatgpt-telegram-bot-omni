@@ -193,8 +193,9 @@ Docs and live tests differ:
 | `service_tier` reported for a `priority` request | not stated (Priority "renamed Fast mode") | `fast` |
 | `detail: "original"` on GPT-6.3 Astra | not in the vision guide's table | works: 4,330 tokens vs 2,940 at `high` |
 | chat-latest `text.verbosity` | `low`, `medium`, `high` | only `medium` |
+| A video through the bot (a 4 s, 640x360 test clip with a tone) | — | `video_metadata`, then one `video_read` of 12 frames at 3 fps (356x200) and the PCM sound: 2,090 input tokens, $0.023. A follow-up replaying the read with its frames and PCM restored from the blob store was accepted and answered from them (1,842 input tokens) |
 
-**UNVERIFIED** (needs a test with keys): a follow-up replaying a read whose video was uploaded again (renamed `file_id`s in the replayed calls), and whether OpenAI then withholds the earlier reasoning; a replayed `video_read_call_output` with its PCM and frames restored is accepted; video items in a streamed response; audio as MP3, M4A, WebM and WAV, and uploaded audio (`file_id`); the `audio_too_large` error; the Files API taking `expires_after.seconds: 2592000` with `purpose: user_data`.
+**UNVERIFIED** (needs a test with keys): a follow-up replaying a read whose video was uploaded again (renamed `file_id`s in the replayed calls), and whether OpenAI then withholds the earlier reasoning; video items in a streamed response; audio as MP3, M4A, WebM and WAV, and uploaded audio (`file_id`); the `audio_too_large` error; the Files API taking `expires_after.seconds: 2592000` with `purpose: user_data`.
 
 ## 2. Stateless multi-turn on OA (`store:false`)
 

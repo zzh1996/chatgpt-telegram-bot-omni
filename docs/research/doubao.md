@@ -383,6 +383,9 @@ Pages fetched again that day: [A-models], [A-price], [A-flex], [A-dep], [A-rel],
   - Output URLs last 24 h and can be downloaded **at most 100 times** [A-vidget].
 - **`omni_reference_task_type`** (`auto`, `reference`, `edit`, `extend`) is new. It only moves validation from the task to the create call [A-vidtask], and it is not used.
 
+- **Live through the bot (2026-12-12 evening):** 2.5 flash, 720p, 4 s: `output_tokens` 87,300, a 6.1 MB 1280x720 MP4. 2.5 at 4K, 4 s: 785,700 tokens (≈ $3.43), a 25.1 MB 3840x2160 MP4; the task finished across a bot restart. Whether Telegram's clients play the 4K file is for the owner to check.
+- **Live: audio formats.** 2.1 lite took an M4A (`audio/mp4`, `format: "m4a"`) and heard the word. AAC (ADTS) is not tried.
+
 ### 10.3 Seedream (images)
 
 - **`doubao-seedream-4-0-260415`.** The model list also accepts `doubao-seedream-4-0-20260415` [A-models], which is the migration target of the retired 250828 [A-dep].
@@ -404,6 +407,7 @@ Pages fetched again that day: [A-models], [A-price], [A-flex], [A-dep], [A-rel],
   - price tiers: ¥0.13 up to 2.61M pixels, ¥0.23 up to 4.63M, and **¥0.52 for 4.63M < P ≤ 8.30M** [A-price].
   - Measured: `size: "3840x2160"` returned 3840x2160 (`output_tokens` 32,400). `size: "3324x2493"` (4:3; sides not multiples of 16) was accepted and billed as one image (`output_tokens` 32,370).
   - The bot's `size=4K` is the largest explicit size of the aspect ratio within 8,294,400 pixels. Without `ar=` it takes the first reference image's ratio, else 1:1 (the owner's rule, 2026-12-12), and the reply says which.
+  - Live through the bot: a 1600x900 Telegram photo (stored by Telegram as JPEG) as the reference gave 3840x2160 (16:9, read from the JPEG header), `output_tokens` 32,400.
 - **Seedream 5.0 pro layer splitting** (`layer_decomposition`) has its own price: ¥0.15 input and ¥0.30 per output image, against ¥0.30 / ¥0.60 for single images [A-price][A-sr50]. The bot does not offer layer splitting.
 - **Retired on 2026-11-24:** 5.0 lite (`…-5-0-lite-260128` / `…-5-0-260128`), 4.5 `251128` and 4.0 `250828` [A-dep].
 - **The image API no longer documents a `web_search` tool** [A-imggen]. Groups and `stream` are 4.0 only (5.x: "暂不支持组图生成、流式输出").

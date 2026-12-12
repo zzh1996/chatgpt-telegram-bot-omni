@@ -642,6 +642,10 @@ The [Omni guide][g-omni] (Limitations): reference videos "are only supported whe
 | `cacheControl: {mode: OFF}` | disables cache writes | accepted, no effect today |
 | Office on Gemini 4, `HIGH` | ~1,120 tokens a page against ~560 | 1,102 against 520 (a one-page docx) |
 | `includeServerSideToolInvocations` on the image models | "Gemini 4 and Gemini 3 models" (the image models not named) | NB 3: the search calls as parts; NB 2.1, 3.1 Flash Image: 400 "Tool call context circulation is not enabled" |
+| NB 3 `+s` as the bot sends it (web and image search types, the flag) | — | a weather poster: two `GOOGLE_SEARCH_WEB` calls as parts, no image search; footer `+ 2 searches` (exact). A follow-up turn replaying the parts with their signatures and the flag: accepted |
+| Replayed tool parts on a model without tool traces | — | NB 2.1 after an NB 3 `+s` answer: 400 "Getting ToolCall or ToolResponse parts, but the model does not support tool context circulation". The bot now leaves those parts out for NB 2.1, 3.1 Flash Image and 3 Pro Image, with a note; the retry worked |
+| Office on Gemini 3, `HIGH` | per-part `mediaResolution` documented for Gemini 3 | a one-sentence docx on 3.8 Flash: accepted, answered from it; `promptTokenCount` 19, all TEXT (read as text) |
+| NB 3 via OpenRouter (`ogi`) | — | works without `max_tokens` (the pinned AI Studio endpoint does not take it) |
 
 ---
 

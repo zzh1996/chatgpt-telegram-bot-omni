@@ -768,13 +768,13 @@ Fetched again on 2026-12-12: [oas], the full docs dump and [changelog]. The live
   * Telegram's OGG voice notes were rejected in both RSP shapes: HTTP 400 `invalid_prompt`, "Invalid Responses API request".
   * CC's `input_audio` with `format:"ogg"` works.
 * The bot keeps RSP for OpenAI models. It now sends MP3 and WAV there as `input_audio` when the model's catalog `input_modalities` include `audio`. It refuses other audio before sending, with an error that suggests MP3/WAV or the model's own platform. OpenAI's own Responses API had no audio input at all when openai.md §6.3 was written (2026-11), and the bot's direct OpenAI provider still refuses audio; whether GPT-6.3 Astra takes audio there is not checked.
-* **UNVERIFIED**: MP3 and WAV through RSP to GPT-6.3 Astra, and their billing.
+* **Live** (through the bot, the same day): an MP3 of a spoken word to `openai/gpt-6.3-astra` on RSP was heard (`input_tokens` 111, OpenRouter's cost $0.00217); an OGG got the bot's own error before sending. WAV is not tried.
 
 ### 12.4 X search on xAI models
 
 * The `openrouter:web_search` tool takes `parameters.x_search` (handles, dates, image and video understanding): "An empty object enables X search with no filters". Without it, "native web search sends only xAI's `web_search` tool". X search is opt-in because xAI bills it per post and profile fetched since 2026-09-21. It is "only used with native provider search on SpaceXSI" (OR's docs now name the vendor so) and ignored elsewhere ([ws]). An invalid `x_search` object is a 400 ([ws-plugin]).
 * The bot sends `x_search:{}` with `+sx` on `x-ai/*` models whose pinned endpoints have native search. `+x` alone is an error ("runs only as part of web search: add `+s`"), and other authors' models reject `+x`.
-* **UNVERIFIED**: that OR passes it on as xAI's `x_search` tool (look for X search calls in the stream, `x_posts_fetched` in the usage and the cost).
+* **Live** (`+sx` on `x-ai/grok-4.7`, through the bot): X search ran upstream; its keyword queries came back as `web_search` calls among the web searches (six calls), cost $0.128 for 31,540 input tokens. `+x` alone gave the bot's error.
 
 ### 12.5 Nano Banana 3: `max_tokens` and `image_config`
 
