@@ -396,10 +396,16 @@ spec = "ark:doubao-seedream-5-5-261028"
 name = "dbif"
 spec = "ark:doubao-seedream-5-0-flash-260915"
 [[aliases]]
+name = "dbi4"
+spec = "ark:doubao-seedream-4-0-260415"
+[[aliases]]
 name = "dbv"
 spec = "ark:doubao-seedance-2-5-260628"
 [[aliases]]
 name = "dbvf"
+spec = "ark:doubao-seedance-2-5-flash-261115"
+[[aliases]]
+name = "dbvf2"
 spec = "ark:doubao-seedance-2-0-fast-260128"
 [[aliases]]
 name = "dbvm"

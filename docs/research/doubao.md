@@ -1,6 +1,6 @@
 # Doubao / ByteDance Seed: Volcengine Ark (CN), BytePlus ModelArk (intl), and OpenRouter
 
-Research date: **2026-11-11**. Sources were fetched live that day:
+Research date: **2026-11-11**; models, prices and media APIs checked again on **2026-12-12** (§10, which wins where they differ). Sources were fetched live that day:
 - the Ark docs corpus. `https://www.volcengine.com/docs/82379` now 301-redirects to `docs.volcengine.com/docs/ark`, and every page has a Markdown twin listed in [A-llms];
 - the BytePlus ModelArk Markdown corpus [B-llms];
 - OpenRouter docs (their `.md` twins) and the public OR JSON (`/api/v1/models`, `…/endpoints`, `/api/v1/providers`, `/api/v1/images/models/…`).
@@ -38,9 +38,9 @@ Naming: Ark (China) ids look like `doubao-seed-…`, BytePlus ids like `dola-see
 | `doubao-seed-2-1-pro-260628` | 256k/256k/256k/256k | text, image, video, PDF | on (`high`) | summary + encrypted | 500 / 1M | 6 / 1.2 / 30 | older | no |
 | `doubao-seed-2-0-lite-260428` (LTS) | 256k/224k/128k/128k | + audio | on (`medium`) | summary + encrypted [A-agent] | 30k / 5M | 0.6 / 0.12 / 3.6 (3 tiers up to 256k) | LTS, ≥1-year lifecycle [A-dep] | ≈ `seed-2.0-lite` (version **UNVERIFIED**) |
 | `doubao-seed-2-0-mini-260428` (LTS) | 256k/224k/128k/128k | + audio | on (`medium`) | raw CoT [A-think] | 30k / 5M | 0.2 / 0.04 / 2.0 | LTS | ≈ `seed-2.0-mini` |
-| `doubao-seed-2-0-pro-260215` | 256k/224k/128k/128k | text, image, video, PDF | on (`medium`); temperature/top_p fixed | raw CoT | 30k / 5M | 3.2 / 0.64 / 16 | EOS **2026-11-24** [A-dep] | no (BytePlus sells `seed-2-0-pro-260328`) |
+| `doubao-seed-2-0-pro-260215` | 256k/224k/128k/128k | text, image, video, PDF | on (`medium`); temperature/top_p fixed | raw CoT | 30k / 5M | 3.2 / 0.64 / 16 | EOS **2026-11-24** [A-dep]; moved to **2027-01-22** (§10) | no (BytePlus sells `seed-2-0-pro-260328`) |
 | `doubao-seed-2-0-lite-260215`, `…-mini-260215` | 256k/224k/128k/128k | n/a | on (`medium`) | raw CoT | n/a | n/a | EOS 2026-10-22 per [A-dep], yet still listed in [A-models] | no |
-| `doubao-seed-2-0-code-preview-260215` | 256k/224k/128k/128k | text, image, video | on (`medium`) | raw CoT | 30k / 5M | 3.2 / 0.64 / 16 | EOS 2026-11-24, successor `doubao-seed-evolving` [A-dep] | ≈ `seed-2.0-code` (BytePlus `seed-2-0-code-preview-260328`, inferred from name and price) |
+| `doubao-seed-2-0-code-preview-260215` | 256k/224k/128k/128k | text, image, video | on (`medium`) | raw CoT | 30k / 5M | 3.2 / 0.64 / 16 | EOS 2026-11-24 (ended, §10), successor `doubao-seed-evolving` [A-dep] | ≈ `seed-2.0-code` (BytePlus `seed-2-0-code-preview-260328`, inferred from name and price) |
 | `doubao-seed-character-260628` | 128k/96k/32k/128k | text, image, video | on (`medium`) | n/a | 30k / 5M | 0.8 / 0.16 / 2.0 | current | no |
 | `doubao-seed-character-251128` | 128k/96k/32k | text | **none** | n/a | 30k / 5M | same | current | no |
 | `doubao-seed-translation-250915` | 4k/1k/3k | text | none | n/a | 5k / 500k | 1.2 / n/a / 3.6 | current | no |
@@ -309,7 +309,7 @@ TPM is **pre-deducted** from input plus the requested max output, so a huge `max
 | G7 | Choose a service tier: `flex` (≈50 % price), `fast` (low latency) or `auto` (TPM package) | OR offers tiers as separate endpoints; Seed has a single endpoint with `service_tier:null` [OR-tiers][OR-ep] |
 | G8 | Reference an Ark `file_id`, or send media above the inline/URL caps (image >10 MB, video or PDF >50 MB, up to 512 MB or 2 GB via the Files API) | OR's Files API can store only on OR, `openai` or `anthropic` (`FileProvider` enum) [OR-oas] |
 | G9 | Set `parallel_tool_calls:false` | Not in the Seed endpoints' `supported_parameters`. OR ignores unsupported parameters, or fails the request under `require_parameters` [OR-route] |
-| G10 | Use Seedream extras: `layer_decomposition`, transparent `background`, `watermark:false`, the 1.5K tier, `sequential_image_generation`, `stream`, the `web_search` tool, `optimize_prompt_options` | OR's Seedream endpoints accept only `resolution` (1K/2K), `aspect_ratio`, `n=1`, `input_references` and `seed`, with `allowed_passthrough_parameters: []` and no streaming [OR-img] |
+| G10 | Use Seedream extras: `layer_decomposition`, transparent `background`, `watermark:false`, the 1.5K tier, `sequential_image_generation`, `stream`, the `web_search` tool, `optimize_prompt_options`. As of 2026-12-12 (§10.3): groups and `stream` on 4.0 only, sizes above 2K (5.5 up to 3840x2160, 4.0's 4K), and no `web_search` in the image API docs | OR's Seedream endpoints accept only `resolution` (1K/2K), `aspect_ratio`, `n=1`, `input_references` and `seed`, with `allowed_passthrough_parameters: []` and no streaming [OR-img] |
 | G11 | Use Messages `thinking.type:"adaptive"` on Seed | OR rewrites `adaptive` to `reasoning.enabled:true` (the default effort) for non-Claude models [OR-reason]. Per-model support on Ark is undocumented |
 
 ### 9.2 Probable gaps (UNVERIFIED; test with `debug.echo_upstream_body` and by reading the response)
@@ -337,6 +337,76 @@ TPM is **pre-deducted** from input plus the requested max output, so a huge `max
   - Raw CoT on 2.1 and Evolving: Ark returns only summaries too [A-think].
   - `xhigh`/`max` effort: mapped to `high` upstream anyway [A-think].
 - **fp8:** OR's Seed provider is BytePlus itself [OR-prov], and the official precision is undocumented, so there is nothing demonstrable.
+
+## 10. Changes checked on 2026-12-12
+
+Pages fetched again that day: [A-models], [A-price], [A-flex], [A-dep], [A-rel], [A-upd], [A-err], [A-aud], [A-imggen], [A-sr55], [A-sr50], [A-sd25], [A-vidtask], [A-vidget]. "Measured" means one live request with the owner's key that day.
+
+### 10.1 Chat models
+
+- **Out of the bot's table:**
+  - `doubao-seed-2-0-code-preview-260215` ended service on 2026-11-24 (successor `doubao-seed-evolving`) [A-dep].
+  - `doubao-seed-2-0-pro-260215`: its EOS moved to **2027-01-22 14:00** (suggested successor `doubao-seed-2-1-lite-260915`; the automatic replacement is "decided before EOS") [A-dep]. That is less than three months away, so it is removed too.
+  - 2.0 Lite and Mini 260428 (LTS) stay.
+- **Flex (低优) works only where the flex guide lists the model, not wherever the price page has a flex price.**
+  - The guide's "支持模型" [A-flex]: `deepseek-v4-1-flash-261017`, `doubao-seed-2-1-lite-260915`, `deepseek-v4-pro-ga-260813`, `deepseek-v4-flash-ga-260731`, `doubao-seed-2-1-pro-260628`, `doubao-seed-2-1-turbo-260628`, `doubao-seed-2-0-lite-260428`.
+  - The price page [A-price] also prices flex for 2.1 Pro (3 / 1.2 / 15) and 2.0 Mini (0.1 / 0.04 / 1.0 up to 32K).
+  - Measured: `doubao-seed-2-1-pro-260915` with `service_tier: "flex"` → 400 `InvalidParameter.UnsupportedParameter`, "The model version does not support service_tier=flex". `doubao-seed-2-1-lite-260915` with flex was served at flex.
+  - Measured too: `doubao-seed-2-0-mini-260428` with flex → the same 400 `InvalidParameter.UnsupportedParameter`, "The model version does not support service_tier=flex" (priced, not listed).
+  - The bot now offers flex on 2.1 Lite, 2.1 Turbo and 2.0 Lite.
+- **New rate-limit code:** `APIAccountRpmRateLimitExceeded` (429, "The RPM (Requests Per Minute) limit for the API on your account has been exceeded") [A-err]. The bot retries it like the other rate limits. `ModelAccountFlexTpmRateLimitExceeded` (429) was already covered by the `ModelAccount…RateLimitExceeded` rule.
+- **Audio input:**
+  - The model list's "音频理解能力" names only `doubao-seed-2-1-lite-260915`, `doubao-seed-2-0-lite-260428` and `doubao-seed-2-0-mini-260428` [A-models].
+  - Formats: mp3, wav, aac and m4a (inside videos also ac3 and alac) [A-aud]. Chat takes base64 in `input_audio.data`, with the format in `input_audio.format`.
+  - Telegram voice messages are OGG/Opus, which the guide does not name. Measured: `doubao-seed-2-1-lite-260915` with `input_audio` format `"ogg"` → 400 `InvalidParameter`, "audio format 'ogg' is not supported by this model".
+  - So the bot refuses, before sending, audio in a format the guide does not name (voice messages included; it does not convert audio) and audio on the models without audio input.
+- **Seed-Audio 1.5** (`doubao-seed-audio-1-5-261128`): audio generation, released 2026-11 [A-rel][A-audio15]. Measured: 404 `ModelNotOpen` (not activated on the account). Not added.
+
+### 10.2 Seedance (video)
+
+- **`doubao-seedance-2-5-flash-261115`** (released 2026-11 [A-rel]) [A-models][A-sd25]:
+  - output: 480p/720p (8-bit), 24 fps, 4–30 s (`duration` -1 lets the model choose), mp4 or mov;
+  - inputs: text, first frame, first + last frame, references (up to 10 images, 5 videos and 5 audio clips; audio alone is allowed), video edit and extension, sound, and the web search tool;
+  - **no draft mode** ("仅 Seedance-2.5 支持样片模式，Seedance-2.5-flash 不支持"). Measured: `draft: true` → 400 "draft is not supported";
+  - limits: 600 RPM and 10 concurrent tasks (enterprise; 180 / 3 personal);
+  - price: ¥46 per 1M tokens without input video, ¥28 with one [A-price].
+  - Measured: a 4 s 480p 16:9 task finished in 43 s with `completion_tokens` 38,830 (≈ ¥1.79), and `model` echoed the same id.
+- **Seedance 2.5 at 4K:**
+  - `resolution: "4k"` gives 3840x2160 in 10-bit H.265/HEVC (2.5's 1080p is also 10-bit HEVC). Ark warns that HEVC "may not play in a few environments" [A-sd25].
+  - Price ¥31 / ¥19 per 1M tokens [A-price]. Ark's price examples give a 4K clip ¥30.13 against ¥18.71 at 1080p and ¥7.56 at 720p, so 4K is the costliest.
+  - Limits at 4K: 15 RPM and **one task at a time** (enterprise and personal alike) [A-sd25].
+  - Measured: `"4k"` accepted, `"8k"` rejected.
+  - **UNVERIFIED:** whether Telegram plays the 10-bit HEVC file inline.
+- **A draft's final:** `resolution` must be passed, `1080p` or `4k` [A-sd25]. The prompt, media, duration, ratio, audio and task type are reused and must not be sent again.
+- **Inputs and outputs on 2.5:**
+  - Input videos may have 407,696 to 8,847,360 pixels (4096x2160; 2.0: up to 8,295,044) [A-vidtask].
+  - Output URLs last 24 h and can be downloaded **at most 100 times** [A-vidget].
+- **`omni_reference_task_type`** (`auto`, `reference`, `edit`, `extend`) is new. It only moves validation from the task to the create call [A-vidtask], and it is not used.
+
+### 10.3 Seedream (images)
+
+- **`doubao-seedream-4-0-260415`.** The model list also accepts `doubao-seedream-4-0-20260415` [A-models], which is the migration target of the retired 250828 [A-dep].
+  - Output:
+    - image groups: `sequential_image_generation: "auto"` with `max_images` 1–15, and references + generated images ≤ 15;
+    - `stream` (SSE per image);
+    - sizes 1K/2K/4K, or explicit sizes between 921,600 and 16,777,216 pixels (4096x4096) at ratios from 1:16 to 16:1;
+    - JPEG only.
+  - Inputs: up to 14 reference images.
+  - Options: `optimize_prompt_options.mode` `standard` or `fast`; no `background`, no `output_format`, no web search [A-imggen].
+  - Price: ¥0.20 per generated image at any size, input images free; "组图场景按实际生成的图片数量计费" [A-price].
+  - Measured:
+    - the response `model` is `doubao-seedream-4-0-20260415`;
+    - `output_format` → 400;
+    - `safety_identifier`, which [A-imggen] documents for 5.x only, is **accepted**;
+    - a group in `auto` mode with `max_images: 2` returned one image (the model decides how many).
+- **Seedream 5.5** (`doubao-seedream-5-5-261028`):
+  - explicit sizes up to **8,294,400 pixels** (2880x2880; 3840x2160 at 16:9) [A-sr55][A-upd]; the named tiers stay 1K/1.5K/2K;
+  - price tiers: ¥0.13 up to 2.61M pixels, ¥0.23 up to 4.63M, and **¥0.52 for 4.63M < P ≤ 8.30M** [A-price].
+  - Measured: `size: "3840x2160"` returned 3840x2160 (`output_tokens` 32,400). `size: "3324x2493"` (4:3; sides not multiples of 16) was accepted and billed as one image (`output_tokens` 32,370).
+  - The bot's `size=4K` is the largest explicit size of the aspect ratio within 8,294,400 pixels. Without `ar=` it takes the first reference image's ratio, else 1:1 (the owner's rule, 2026-12-12), and the reply says which.
+- **Seedream 5.0 pro layer splitting** (`layer_decomposition`) has its own price: ¥0.15 input and ¥0.30 per output image, against ¥0.30 / ¥0.60 for single images [A-price][A-sr50]. The bot does not offer layer splitting.
+- **Retired on 2026-11-24:** 5.0 lite (`…-5-0-lite-260128` / `…-5-0-260128`), 4.5 `251128` and 4.0 `250828` [A-dep].
+- **The image API no longer documents a `web_search` tool** [A-imggen]. Groups and `stream` are 4.0 only (5.x: "暂不支持组图生成、流式输出").
 
 ## S. Sources
 
@@ -392,6 +462,13 @@ The lines below are Markdown link-reference definitions. In rendered Markdown, e
 [A-tmpkey]: https://docs.volcengine.com/docs/zh/ark/get-api-key-api.md
 [A-imggen]: https://docs.volcengine.com/docs/zh/ark/image-generation-api.md
 [A-modelsapi]: https://docs.volcengine.com/docs/zh/ark/models-api.md
+[A-rel]: https://docs.volcengine.com/docs/zh/ark/model-release-announcement.md
+[A-sd25]: https://docs.volcengine.com/docs/zh/ark/seedance-2-5.md
+[A-vidtask]: https://docs.volcengine.com/docs/zh/ark/create-video-generation-task-api.md
+[A-vidget]: https://docs.volcengine.com/docs/zh/ark/get-video-generation-task-api.md
+[A-sr55]: https://docs.volcengine.com/docs/zh/ark/seedream-5-5.md
+[A-sr50]: https://docs.volcengine.com/docs/zh/ark/seedream-5-0-pro.md
+[A-audio15]: https://docs.volcengine.com/docs/zh/ark/seed-audio-1-5.md
 [B-llms]: https://docs.byteplus.com/docs/en/modelark/llms.txt
 [B-models]: https://docs.byteplus.com/docs/en/modelark/model-list.md
 [B-price]: https://docs.byteplus.com/docs/en/modelark/model-pricing.md

@@ -120,8 +120,8 @@ pub struct ModelSpec {
     /// 在线推理（低优）: `flex` (empty: not offered). Offered only where Ark's
     /// flex guide (`online-inference-flex`, "支持模型") lists the model: the
     /// price page also has flex prices for 2.1 Pro and 2.0 Mini, but 2.1 Pro
-    /// 260915 refuses `service_tier: "flex"` (measured 2026-12-12: 400
-    /// `InvalidParameter.UnsupportedParameter`).
+    /// 260915 and 2.0 Mini 260428 refuse `service_tier: "flex"` (measured
+    /// 2026-12-12: 400 `InvalidParameter.UnsupportedParameter`).
     pub flex: Tiers,
     /// The default `reasoning_effort` (Ark's thinking guide: 2.1 and Evolving
     /// `high`, the top level; 2.0 and character `medium`).
@@ -208,7 +208,7 @@ pub const MODELS: &[ModelSpec] = &[
             (128, ra(0.8, 0.16, 8.0, 12.0, 2.4)),
             (256, ra(1.6, 0.32, 16.0, 24.0, 4.8)),
         ],
-        // Priced, but not on the flex guide's list.
+        // Priced, but not on the flex guide's list, and refused (a 400, measured 2026-12-12).
         flex: &[],
     },
     ModelSpec {
@@ -791,8 +791,8 @@ mod tests {
         assert_eq!(tiers("doubao-seed-2-1-lite-260915"), ["flex", "fast"]);
         assert_eq!(tiers("doubao-seed-2-1-turbo-260628"), ["flex", "fast"]);
         assert_eq!(tiers("doubao-seed-2-0-lite-260428"), ["flex", "fast"]);
-        // Flex only where Ark's flex guide lists the model: 2.1 Pro 260915
-        // refuses it (a 400, measured), 2.0 Mini is priced but not listed.
+        // Flex only where Ark's flex guide lists the model: 2.1 Pro 260915 and
+        // 2.0 Mini 260428 are priced but refuse it (a 400, measured 2026-12-12).
         assert!(tiers("doubao-seed-2-1-pro-260915").is_empty());
         assert_eq!(tiers("doubao-seed-2-0-mini-260428"), ["fast"]);
         assert!(tiers("doubao-seed-evolving-261015").is_empty());
