@@ -761,15 +761,16 @@ fn output_blocks(
 
 /// An earlier attempt of this reply: its output and error, folded.
 fn prior_block(a: &PriorAttempt, raw: bool, show_usage: bool, bold_cost: f64) -> RBlock {
+    let error = a.error.as_ref().map(without_org_ids);
     let title = if a.interrupted {
         format!("⚠️ Attempt {} interrupted by a bot restart", a.n)
-    } else if let Some(e) = &a.error {
+    } else if let Some(e) = &error {
         format!("⚠️ Attempt {} failed: {e}", a.n)
     } else {
         format!("⚠️ Attempt {} failed", a.n)
     };
     let mut blocks = output_blocks(&a.parts, raw, 1, false, false, false);
-    if let Some(d) = a.error.as_ref().and_then(|e| e.details.as_ref()) {
+    if let Some(d) = error.as_ref().and_then(|e| e.details.as_ref()) {
         blocks.push(RBlock::Pre { text: pretty(&error_shown(d)), language: "json".into() });
     }
     let mut f = Vec::new();
@@ -909,7 +910,7 @@ pub fn compose(inp: &ComposeInput<'_>) -> Vec<RBlock> {
     }
 
     // 6. error: the message in the title; the complete error object inside.
-    if let Some(e) = inp.error {
+    if let Some(e) = inp.error.map(without_org_ids) {
         let title = format!("⚠️ Error: {e}");
         match &e.details {
             Some(d) => out.push(RBlock::Details {
@@ -1043,6 +1044,14 @@ pub fn fmt_bytes(n: u64) -> String {
         n if n >= 1 << 10 => format!("{:.1} KB", n as f64 / (1u64 << 10) as f64),
         n => format!("{n} B"),
     }
+}
+
+/// An error as shown, without organization IDs: errors are stored without them
+/// (`jobs`), this also covers those stored before (owner, 2026-12-15).
+fn without_org_ids(e: &LlmError) -> LlmError {
+    let mut e = e.clone();
+    omni_llm::error::hide_org_ids(&mut e);
+    e
 }
 
 /// The complete error object as shown to users: everything the provider and
@@ -1796,6 +1805,17 @@ mod tests {
         let ark = serde_json::json!({"code": "QuotaExceeded", "message": "m", "param": "", "type": "TooManyRequests"});
         assert_eq!(error_shown(&ark), ark);
         assert_eq!(error_shown(&serde_json::json!("plain text")), serde_json::json!("plain text"));
+        // An organization ID stored before errors were stored without one is not shown either.
+        let msg =
+            "rate limit of 0 fast mode input tokens per minute (org: 0f1e2d3c-4b5a-6978-8a9b-0c1d2e3f4a5b, model: m)";
+        let mut e = LlmError::new(omni_llm::ErrorKind::Http, omni_llm::Retry::Never, msg);
+        e.details = Some(serde_json::json!({"error": {"message": msg}}));
+        let shown = without_org_ids(&e);
+        let want = "rate limit of 0 fast mode input tokens per minute (model: m)";
+        assert_eq!(
+            (shown.message.as_str(), &shown.details.unwrap()["error"]["message"]),
+            (want, &serde_json::json!(want))
+        );
     }
 
     /// A compact signature of a block, for order checks.

@@ -3,7 +3,9 @@
 //! Principle: the upstream error is shown to the user *verbatim*. `details`
 //! always carries the full error JSON (or raw text) exactly as received.
 
+use std::borrow::Cow;
 use std::fmt;
+use std::sync::LazyLock;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -345,6 +347,92 @@ fn collect_codes(v: &Value, seen: &mut String, out: &mut Vec<String>, depth: usi
         seen.push(' ');
         seen.push_str(&code.to_lowercase());
         out.push(format!("{k}: {code}"));
+    }
+}
+
+/// Organization IDs in error texts: Anthropic's `(org: 6d98…, model: …)` and
+/// OpenAI's `… in organization org-AbC123 on tokens per min …` or `Your
+/// organization org-AbC123 must be verified …`. They are removed from what the
+/// bot shows, stores and logs (owner, 2026-12-15), like the requester's
+/// `user_id` and Ark's account number; only the raw log keeps them.
+pub fn hide_org_ids(e: &mut LlmError) {
+    if let Cow::Owned(m) = without_org_ids(&e.message) {
+        e.message = m;
+    }
+    if let Some(d) = e.details.as_mut() {
+        hide_org_ids_in(d);
+    }
+}
+
+fn hide_org_ids_in(v: &mut Value) {
+    match v {
+        Value::String(s) => {
+            if let Cow::Owned(n) = without_org_ids(s) {
+                *s = n;
+            }
+        }
+        Value::Array(a) => a.iter_mut().for_each(hide_org_ids_in),
+        Value::Object(o) => o.values_mut().for_each(hide_org_ids_in),
+        _ => {}
+    }
+}
+
+fn without_org_ids(s: &str) -> Cow<'_, str> {
+    const UUID: &str = r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}";
+    static RULES: LazyLock<Vec<regex::Regex>> = LazyLock::new(|| {
+        [
+            // Anthropic: `(org: <uuid>)` goes whole; `(org: <uuid>, model: x)` keeps `(model: x)`.
+            format!(r"\s*\(org: {UUID}\)"),
+            format!(r"\borg: {UUID}(?:,\s*)?"),
+            // OpenAI: ` in organization org-…` goes whole, any other ` org-…` alone.
+            r"(?:\s+in organization)?\s+org-[A-Za-z0-9]{8,}\b".to_string(),
+        ]
+        .iter()
+        .map(|r| regex::Regex::new(r).expect("valid regex"))
+        .collect()
+    });
+    let mut out = Cow::Borrowed(s);
+    for re in RULES.iter() {
+        if let Cow::Owned(n) = re.replace_all(&out, "") {
+            out = Cow::Owned(n);
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod org_id_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn organization_ids_are_hidden() {
+        // Anthropic, live 2026-12-12 (Opus 5 fast mode without access); the id made up.
+        let anthropic = "This request would exceed your organization's rate limit of 0 fast mode input tokens per minute \
+                         (org: 0f1e2d3c-4b5a-6978-8a9b-0c1d2e3f4a5b, model: claude-opus-5). For details, refer to: …";
+        let mut e = LlmError::new(ErrorKind::Http, Retry::Never, format!("HTTP 429 [rate_limit_error]: {anthropic}"));
+        e.details = Some(json!({"type": "error", "error": {"type": "rate_limit_error", "message": anthropic}}));
+        hide_org_ids(&mut e);
+        let want = "This request would exceed your organization's rate limit of 0 fast mode input tokens per minute \
+                    (model: claude-opus-5). For details, refer to: …";
+        assert_eq!(e.message, format!("HTTP 429 [rate_limit_error]: {want}"));
+        assert_eq!(e.details.as_ref().unwrap()["error"]["message"], want);
+        assert_eq!(without_org_ids("limit (org: 0f1e2d3c-4b5a-6978-8a9b-0c1d2e3f4a5b)."), "limit.");
+        // OpenAI's wordings.
+        assert_eq!(
+            without_org_ids(
+                "Rate limit reached for gpt-x in organization org-AbCdEf123456 on tokens per min (TPM): Limit 0"
+            ),
+            "Rate limit reached for gpt-x on tokens per min (TPM): Limit 0"
+        );
+        assert_eq!(
+            without_org_ids("Your organization org-AbCdEf123456 must be verified to use the model `x`."),
+            "Your organization must be verified to use the model `x`."
+        );
+        // Nothing else changes, and an unchanged text is not copied.
+        for s in ["organization's rate limit", "org: abc", "an org-chart", "the org-1 id"] {
+            assert!(matches!(without_org_ids(s), Cow::Borrowed(_)), "{s}");
+        }
     }
 }
 

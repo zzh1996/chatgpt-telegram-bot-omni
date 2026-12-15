@@ -1079,13 +1079,19 @@ async fn stream(
     observer: &dyn omni_llm::Observer,
     cancel: &CancellationToken,
 ) -> (Result<Value, LlmError>, omni_llm::CallOutcome) {
-    match provider {
+    let (result, call) = match provider {
         "openrouter" => app.openrouter.stream_chat(p, sink, observer, cancel).await,
         id => match app.direct(id) {
             Some(d) => d.stream(p, sink, observer, cancel).await,
             None => (Err(not_configured(id)), Default::default()),
         },
-    }
+    };
+    // Every platform's errors, before they are logged, stored or shown.
+    let result = result.map_err(|mut e| {
+        omni_llm::error::hide_org_ids(&mut e);
+        e
+    });
+    (result, call)
 }
 
 /// A turn of a provider that is no longer configured (its key was removed).
