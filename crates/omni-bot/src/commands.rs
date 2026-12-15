@@ -1606,8 +1606,9 @@ async fn cmd_retry(app: &Arc<App>, bot: &Arc<BotConn>, ib: &Inbound) -> Result<(
         say(app, bot, ib, STILL_GENERATING).await;
         return Ok(());
     }
-    if t.status != TurnStatus::Failed {
-        say(app, bot, ib, "only failed answers can be retried; for another answer, send the question again").await;
+    if !retryable(&t) {
+        say(app, bot, ib, "only failed or empty answers can be retried; for another answer, send the question again")
+            .await;
         return Ok(());
     }
     if !retry_turn(app, t.id).await? {
@@ -1616,9 +1617,16 @@ async fn cmd_retry(app: &Arc<App>, bot: &Arc<BotConn>, ib: &Inbound) -> Result<(
     Ok(())
 }
 
-/// The "🔁 Retry" button under a reply that finally failed (callback data
-/// `retry`; `retry:<turn id>` on older buttons). Anyone allowed to use the bot in the chat may press it,
-/// like replying `/retry`; the retry runs (and is charged) as the original request.
+/// What 🔁 Retry and /retry take: a reply that finally failed, or one that
+/// finished with an empty answer.
+fn retryable(t: &conv::TurnRow) -> bool {
+    t.status == TurnStatus::Failed || (t.status == TurnStatus::Done && !crate::compose::has_answer(&t.turn.parts))
+}
+
+/// The "🔁 Retry" button under a reply that finally failed or came back empty
+/// (callback data `retry`; `retry:<turn id>` on older buttons). Anyone allowed to
+/// use the bot in the chat may press it, like replying `/retry`; the retry runs
+/// (and is charged) as the original request.
 pub async fn on_callback(app: &Arc<App>, bot: &Arc<BotConn>, q: tl::types::UpdateBotCallbackQuery) -> Result<()> {
     let chat_id = crate::tg::convert::marked_peer_id(&q.peer);
     let answer = |text: Option<&str>| {
@@ -1671,7 +1679,7 @@ pub async fn on_callback(app: &Arc<App>, bot: &Arc<BotConn>, q: tl::types::Updat
         }
     }
     let t = conv::get_turn(&app.db, turn_id).await?;
-    if t.status != TurnStatus::Failed {
+    if !retryable(&t) {
         answer(Some("This answer has already been retried.")).await;
         return Ok(());
     }
@@ -1683,8 +1691,8 @@ pub async fn on_callback(app: &Arc<App>, bot: &Arc<BotConn>, q: tl::types::Updat
     Ok(())
 }
 
-/// Generate a failed reply again, in the same messages (earlier attempts stay
-/// visible above). `false` if someone else claimed the retry first.
+/// Generate a failed or empty reply again, in the same messages (earlier
+/// attempts stay visible above). `false` if someone else claimed the retry first.
 async fn retry_turn(app: &Arc<App>, id: i64) -> Result<bool> {
     if !conv::claim_retry(&app.db, id).await? {
         return Ok(false);

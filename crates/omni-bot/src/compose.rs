@@ -39,14 +39,17 @@ pub enum Status {
     },
 }
 
-/// An earlier attempt of the same reply (failed or interrupted): shown folded
-/// above the current attempt, in order, in the same messages.
+/// An earlier attempt of the same reply (failed, interrupted, or an empty
+/// answer retried): shown folded above the current attempt, in order, in the
+/// same messages.
 #[derive(Debug, Clone)]
 pub struct PriorAttempt {
     pub n: i64,
     pub parts: Vec<Part>,
     pub error: Option<LlmError>,
     pub interrupted: bool,
+    /// It finished without an answer ([`has_answer`]) and was retried.
+    pub empty: bool,
     pub usage: Option<Usage>,
     pub elapsed: Option<Duration>,
 }
@@ -268,6 +271,13 @@ fn is_answer(p: &Part) -> bool {
         Part::File { generated: true, .. } | Part::Refusal { .. } => true,
         _ => false,
     }
+}
+
+/// Whether a reply holds an answer. One that finished without (only reasoning
+/// or tool calls, or nothing) is an empty answer: it says so and gets the
+/// 🔁 Retry button, whatever the model (owner, 2026-12-15).
+pub fn has_answer(parts: &[Part]) -> bool {
+    parts.iter().any(is_answer)
 }
 
 /// How the model got there: reasoning, tool calls, drafts while thinking.
@@ -766,6 +776,8 @@ fn prior_block(a: &PriorAttempt, raw: bool, show_usage: bool, bold_cost: f64) ->
         format!("⚠️ Attempt {} interrupted by a bot restart", a.n)
     } else if let Some(e) = &error {
         format!("⚠️ Attempt {} failed: {e}", a.n)
+    } else if a.empty {
+        format!("⚠️ Attempt {}: empty answer", a.n)
     } else {
         format!("⚠️ Attempt {} failed", a.n)
     };
@@ -928,12 +940,18 @@ pub fn compose(inp: &ComposeInput<'_>) -> Vec<RBlock> {
         Status::Retrying { in_secs } => lines.push(format!("🔁 retrying in {in_secs}s")),
         Status::Failed if inp.error.is_none() => lines.push("⚠️ failed".into()),
         Status::Done => {
-            if let Some(why) = abnormal_finish(inp.finish_reason) {
+            let finish = inp.finish_reason.map(|fr| {
                 let native = inp.native_finish_reason.map(|n| format!(" / {n}")).unwrap_or_default();
-                lines.push(format!(
-                    "⚠️ incomplete: {why} (finish_reason: {}{native})",
-                    inp.finish_reason.unwrap_or_default()
-                ));
+                format!(" (finish_reason: {fr}{native})")
+            });
+            let why = abnormal_finish(inp.finish_reason);
+            if let Some(why) = why {
+                lines.push(format!("⚠️ incomplete: {why}{}", finish.clone().unwrap_or_default()));
+            }
+            if !has_answer(inp.parts) {
+                // The finish reason once: on the line above when the end was abnormal.
+                let finish = if why.is_some() { None } else { finish };
+                lines.push(format!("⚠️ empty answer: the model ended without answering{}", finish.unwrap_or_default()));
             }
         }
         _ => {}
@@ -1457,6 +1475,7 @@ mod tests {
             parts: Vec::new(),
             error: None,
             interrupted: false,
+            empty: false,
             usage: Some(usage.clone()),
             elapsed: None,
         };
@@ -1879,8 +1898,9 @@ mod tests {
         // Answers alternating with reasoning or tool calls: the order as produced.
         let parts = vec![reasoning("a"), Part::text("first"), tool_call(), Part::text("second")];
         assert_eq!(kinds(&parts, Status::Done), ["header", "💭", "p:first", "🔧", "p:second", "footer"]);
-        // Reasoning only, or the answer first anyway: the folds below the footer too.
-        assert_eq!(kinds(&[reasoning("a")], Status::Done), ["header", "footer", "💭"]);
+        // Reasoning only (an empty answer, said in a footer of its own), or the answer
+        // first anyway: the folds below the footer too.
+        assert_eq!(kinds(&[reasoning("a")], Status::Done), ["header", "footer", "footer", "💭"]);
         assert_eq!(kinds(&[Part::text("Ans"), tool_call()], Status::Done), ["header", "p:Ans", "footer", "🔧"]);
         // `render.answer_first = false`: the order as produced.
         let mut i = input(&parts[..2], Status::Done);
@@ -1963,6 +1983,7 @@ mod tests {
                 parts: vec![Part::text("partial answer")],
                 error: Some(e),
                 interrupted: false,
+                empty: false,
                 usage: Some(Usage {
                     input_tokens: Some(5),
                     output_tokens: Some(7),
@@ -1971,7 +1992,15 @@ mod tests {
                 }),
                 elapsed: Some(Duration::from_millis(2500)),
             },
-            PriorAttempt { n: 2, parts: vec![], error: None, interrupted: true, usage: None, elapsed: None },
+            PriorAttempt {
+                n: 2,
+                parts: vec![],
+                error: None,
+                interrupted: true,
+                empty: false,
+                usage: None,
+                elapsed: None,
+            },
         ];
         let parts = vec![Part::text("final answer")];
         let mut i = input(&parts, Status::Done);
@@ -1993,6 +2022,82 @@ mod tests {
             matches!(&blocks[2], RBlock::Details { title, .. } if title.to_plain() == "⚠️ Attempt 2 interrupted by a bot restart")
         );
         assert!(matches!(blocks.last(), Some(RBlock::Footer(t)) if t.to_plain().contains("attempt 3/4")));
+    }
+
+    #[test]
+    fn an_empty_answer_says_so() {
+        let thought = Part::Reasoning(Reasoning {
+            kind: ReasoningKind::Summary,
+            text: Some("Weighing it".into()),
+            ..Default::default()
+        });
+        let footers = |inp: &ComposeInput| -> Vec<String> {
+            compose(inp)
+                .iter()
+                .filter_map(|b| match b {
+                    RBlock::Footer(t) => Some(t.to_plain()),
+                    _ => None,
+                })
+                .collect()
+        };
+        let empty =
+            |inp: &ComposeInput| footers(inp).into_iter().filter(|f| f.contains("empty answer")).collect::<Vec<_>>();
+        // Reasoning only, ended normally: said once, with the finish reason as sent.
+        let parts = vec![thought.clone()];
+        let mut i = input(&parts, Status::Done);
+        i.native_finish_reason = Some("STOP");
+        assert_eq!(empty(&i), ["⚠️ empty answer: the model ended without answering (finish_reason: stop / STOP)"]);
+        // Search calls and nothing else, or nothing at all: empty too.
+        let search = Part::ToolCall(omni_core::ToolCall { name: "web_search".into(), ..Default::default() });
+        for parts in [vec![search], vec![]] {
+            assert_eq!(empty(&input(&parts, Status::Done)).len(), 1, "{parts:?}");
+        }
+        // Cut off by the limit: the finish reason stays on the incomplete line.
+        let mut i = input(&parts, Status::Done);
+        i.finish_reason = Some("length");
+        i.native_finish_reason = Some("MAX_TOKENS");
+        let f = footers(&i);
+        assert!(
+            f.contains(&"⚠️ incomplete: the output limit was reached (finish_reason: length / MAX_TOKENS)".to_string())
+        );
+        assert!(f.contains(&"⚠️ empty answer: the model ended without answering".to_string()), "{f:?}");
+        // An answer (text, a generated image, a refusal), or not finished: nothing.
+        let image = Part::Image {
+            blob: omni_core::BlobRef::for_bytes(b"png", "image/png"),
+            filename: None,
+            generated: true,
+            dims: Some((1, 1)),
+            thought: false,
+        };
+        for parts in
+            [vec![thought.clone(), Part::text("Yes.")], vec![image], vec![Part::Refusal { text: "No.".into() }]]
+        {
+            assert!(empty(&input(&parts, Status::Done)).is_empty(), "{parts:?}");
+        }
+        assert!(empty(&input(std::slice::from_ref(&thought), Status::Generating)).is_empty());
+        assert!(empty(&input(std::slice::from_ref(&thought), Status::Failed)).is_empty());
+        // Retried: the empty attempt is folded above the next one as such.
+        let prior = vec![PriorAttempt {
+            n: 1,
+            parts: vec![thought],
+            error: None,
+            interrupted: false,
+            empty: true,
+            usage: None,
+            elapsed: None,
+        }];
+        let parts = vec![Part::text("Second try.")];
+        let mut i = input(&parts, Status::Done);
+        i.attempt = 2;
+        i.prior = &prior;
+        let blocks = compose(&i);
+        assert!(
+            blocks.iter().any(
+                |b| matches!(b, RBlock::Details { title, .. } if title.to_plain() == "⚠️ Attempt 1: empty answer")
+            ),
+            "{blocks:#?}"
+        );
+        assert!(empty(&i).is_empty());
     }
 
     #[test]

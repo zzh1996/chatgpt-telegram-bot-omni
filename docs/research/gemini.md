@@ -446,6 +446,8 @@ Each SSE `data:` = `GenerateContentResponse` ([reference][g-ref], [text gen][g-t
 
 **`finishReason`** (`candidate`): `STOP`, `MAX_TOKENS`, `SAFETY`, `RECITATION`, `LANGUAGE`, `OTHER`, `BLOCKLIST`, `PROHIBITED_CONTENT`, `SPII`, `MALFORMED_FUNCTION_CALL`, `IMAGE_SAFETY`, `IMAGE_PROHIBITED_CONTENT`, `IMAGE_OTHER`, `NO_IMAGE`, `IMAGE_RECITATION`, `UNEXPECTED_TOOL_CALL`, `TOO_MANY_TOOL_CALLS`, `MISSING_THOUGHT_SIGNATURE`, `MALFORMED_RESPONSE`, `ESCALATION`, `PUP_LIMITED_DISABLED`, `CONTINUATION` (+ `continuationToken`); empty = still generating. `finishMessage` explains, only when `finishReason` set ([reference][g-ref]).
 
+**Empty answers with `STOP`**: `gemini-4-carbon` sometimes ends a stream normally after thought parts only: the last chunk is `{"text": "", "thoughtSignature": …}` with `finishReason: STOP`, and `usageMetadata.candidatesTokenCount` may still count a few answer tokens. With `googleSearch` it can also end right after the search's `toolCall`/`toolResponse`, without thoughts. The raw stream holds no answer text: nothing is lost in parsing. Reported for earlier models too, with no cause or workaround from Google: [Gemini 3 Pro, ~1%][g-empty-forum] (Google could not reproduce it), and [js-genai #1769][g-empty-sig] (another trigger: a signature replayed on a recent tool call, 0 tokens). The bot says the answer is empty and offers 🔁 Retry, for every model (D110).
+
 **`promptFeedback.blockReason`**: `SAFETY`, `OTHER`, `BLOCKLIST`, `PROHIBITED_CONTENT`, `IMAGE_SAFETY` — then no candidates ([reference][g-ref]).
 
 **`usageMetadata`**: `promptTokenCount` (includes cached), `cachedContentTokenCount`, `candidatesTokenCount`, `toolUsePromptTokenCount`, `thoughtsTokenCount`, `totalTokenCount`, `promptTokensDetails[]`, `cacheTokensDetails[]`, `candidatesTokensDetails[]`, `toolUsePromptTokensDetails[]` (each `{modality: TEXT|IMAGE|VIDEO|AUDIO|DOCUMENT, tokenCount}`), `serviceTier`. Plus `candidate.tokenCount`, `avgLogprobs`, `logprobsResult`, and top-level `modelVersion`, `responseId`, `modelStatus{modelStage: EXPERIMENTAL|PREVIEW|STABLE|LEGACY|RETIRED, retirementTime, message}` ([reference][g-ref]). Long decode via SDK adds client-side `initialPromptTokenCount` (not on the wire) ([long decode][g-ld]).
@@ -721,6 +723,8 @@ Google (fetched 2026-11-11; `.md` twins used):
 [g-m-flimg]: https://aistudio.google.com/docs/models/gemini-3.1-flash-lite-image
 [g-m-nb3]: https://aistudio.google.com/docs/models/gemini-nano-banana-3 (fetched 2026-12-12)
 [g-omni]: https://aistudio.google.com/docs/omni (fetched 2026-12-12)
+[g-empty-forum]: https://discuss.ai.google.dev/t/gemini-3-0-pro-preview-with-empty-response-text/109818 (read 2026-12-15)
+[g-empty-sig]: https://github.com/googleapis/js-genai/issues/1769 (read 2026-12-15)
 [pb-json]: https://protobuf.dev/programming-guides/json/
 [tg-voice]: https://core.telegram.org/bots/api#sendvoice
 [tg-audio]: https://core.telegram.org/bots/api#sendaudio

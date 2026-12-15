@@ -1418,6 +1418,8 @@ async fn run_attempt(
                 .await
                 .ok();
                 final_state.status = Status::Done;
+                // An empty answer gets 🔁 Retry, like a failure (the footer says it is empty).
+                final_state.retry_button = !append_mode && !crate::compose::has_answer(&turn.parts);
                 final_state.done = true;
                 view.finish(final_state).await;
                 info!(cost = ?usage.as_ref().and_then(|u| u.cost_usd), hops, "attempt succeeded");

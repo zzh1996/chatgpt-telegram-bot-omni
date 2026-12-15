@@ -211,21 +211,26 @@ pub async fn set_turn_status(db: &Db, id: i64, status: TurnStatus) -> Result<()>
     .await
 }
 
-/// Claim a failed turn for a manual retry: atomically flip it from failed to
-/// pending, and mark its failed attempts superseded (the automatic retry count
-/// starts afresh). `false` if it is not failed (any more): when several people
-/// send /retry or press Retry at once, exactly one of them gets the retry.
+/// Claim a failed turn, or one that finished with an empty answer
+/// ([`crate::compose::has_answer`]), for a manual retry: atomically flip it to
+/// pending, and mark its failed attempts (and the empty one) superseded (the
+/// automatic retry count starts afresh). `false` if it is neither (any more):
+/// when several people send /retry or press Retry at once, exactly one of them
+/// gets the retry.
 pub async fn claim_retry(db: &Db, turn_id: i64) -> Result<bool> {
     db.call(move |c| {
         let tx = c.transaction()?;
+        let t = get_turn_sync(&tx, turn_id)?;
+        let empty = t.status == TurnStatus::Done && !crate::compose::has_answer(&t.turn.parts);
         let n = tx.execute(
-            "UPDATE turns SET status = 'pending', updated_at = ?1 WHERE id = ?2 AND status IN ('failed', 'cancelled')",
-            params![now_ms(), turn_id],
+            "UPDATE turns SET status = 'pending', updated_at = ?1
+             WHERE id = ?2 AND (status IN ('failed', 'cancelled') OR (?3 AND status = 'done'))",
+            params![now_ms(), turn_id, empty],
         )?;
         if n == 1 {
             tx.execute(
-                "UPDATE attempts SET status = 'superseded' WHERE turn_id = ?1 AND status = 'failed'",
-                params![turn_id],
+                "UPDATE attempts SET status = 'superseded' WHERE turn_id = ?1 AND (status = 'failed' OR (?2 AND status = 'done'))",
+                params![turn_id, empty],
             )?;
         }
         tx.commit()?;
@@ -425,8 +430,9 @@ pub async fn reply_messages(
     .await
 }
 
-/// Earlier attempts of a reply that did not succeed (failed, interrupted), oldest
-/// first, as shown above the current attempt. `/continue` attempts are separate.
+/// Earlier attempts of a reply that did not succeed (failed, interrupted, an
+/// empty answer retried), oldest first, as shown above the current attempt.
+/// `/continue` attempts are separate.
 pub async fn prior_attempts(db: &Db, turn_id: i64, before_n: i64) -> Result<Vec<crate::compose::PriorAttempt>> {
     let rows: Vec<(i64, String, Option<String>, Option<String>, Option<String>, i64, Option<i64>)> = db
         .call(move |c| {
@@ -446,16 +452,22 @@ pub async fn prior_attempts(db: &Db, turn_id: i64, before_n: i64) -> Result<Vec<
         .await?;
     Ok(rows
         .into_iter()
-        .map(|(n, status, out, err, usage, started, finished)| crate::compose::PriorAttempt {
-            n,
-            parts: out
-                .and_then(|o| serde_json::from_str::<omni_core::Turn>(&o).ok())
-                .map(|t| t.parts)
-                .unwrap_or_default(),
-            error: err.and_then(|e| serde_json::from_str::<omni_llm::LlmError>(&e).ok()),
-            interrupted: status == "interrupted",
-            usage: usage.and_then(|u| serde_json::from_str(&u).ok()),
-            elapsed: finished.filter(|f| *f >= started).map(|f| std::time::Duration::from_millis((f - started) as u64)),
+        .map(|(n, status, out, err, usage, started, finished)| {
+            let parts =
+                out.and_then(|o| serde_json::from_str::<omni_core::Turn>(&o).ok()).map(|t| t.parts).unwrap_or_default();
+            let error = err.and_then(|e| serde_json::from_str::<omni_llm::LlmError>(&e).ok());
+            crate::compose::PriorAttempt {
+                n,
+                // A finished attempt is superseded only when its answer was empty.
+                empty: status == "superseded" && error.is_none() && !crate::compose::has_answer(&parts),
+                parts,
+                error,
+                interrupted: status == "interrupted",
+                usage: usage.and_then(|u| serde_json::from_str(&u).ok()),
+                elapsed: finished
+                    .filter(|f| *f >= started)
+                    .map(|f| std::time::Duration::from_millis((f - started) as u64)),
+            }
         })
         .collect())
 }
@@ -731,5 +743,85 @@ mod tests {
         assert_eq!(prior[0].error.as_ref().map(|e| e.message.as_str()), Some("boom"));
         assert_eq!(prior[0].usage.as_ref().and_then(|u| u.output_tokens), Some(3));
         assert!(matches!(&prior[0].parts[..], [omni_core::Part::Text { text, .. }] if text == "partial"));
+    }
+
+    #[tokio::test]
+    async fn an_empty_answer_is_retried_like_a_failed_one() {
+        let db = Db::open_in_memory().unwrap();
+        let reply = |parts: Vec<omni_core::Part>| Turn {
+            role: Role::Assistant,
+            origin: Default::default(),
+            parts,
+            native: None,
+        };
+        let thought = omni_core::Part::Reasoning(omni_core::Reasoning {
+            kind: omni_core::ReasoningKind::Summary,
+            text: Some("Thinking it over".into()),
+            ..Default::default()
+        });
+        let mut ids = Vec::new();
+        for parts in [vec![thought.clone()], vec![thought, omni_core::Part::text("The answer.")]] {
+            let turn = db
+                .call(|c| {
+                    insert_turn_sync(
+                        c,
+                        &NewTurn {
+                            parent_id: None,
+                            turn: Turn {
+                                role: Role::Assistant,
+                                origin: Default::default(),
+                                parts: vec![],
+                                native: None,
+                            },
+                            spec: None,
+                            status: TurnStatus::Pending,
+                            bot: Some("b".into()),
+                            chat_id: Some(1),
+                            user_id: Some(2),
+                            inbound_id: None,
+                        },
+                    )
+                })
+                .await
+                .unwrap();
+            let at = start_attempt(&db, turn, &serde_json::json!({})).await.unwrap();
+            let out = reply(parts);
+            update_attempt(
+                &db,
+                at.id,
+                AttemptUpdate {
+                    status: "done",
+                    output: serde_json::to_value(&out).ok(),
+                    error: None,
+                    upstream_id: None,
+                    usage: Some(serde_json::json!({"output_tokens": 9})),
+                    finished: true,
+                },
+            )
+            .await
+            .unwrap();
+            update_turn(&db, turn, &out, TurnStatus::Done).await.unwrap();
+            ids.push((turn, at.id));
+        }
+        async fn status(db: &Db, id: i64) -> String {
+            db.call(move |c| Ok(c.query_row("SELECT status FROM attempts WHERE id = ?1", params![id], |r| r.get(0))?))
+                .await
+                .unwrap()
+        }
+        // Only reasoning: claimed once, its attempt folded above the next one as empty.
+        let (empty, empty_at) = ids[0];
+        assert!(claim_retry(&db, empty).await.unwrap());
+        assert!(!claim_retry(&db, empty).await.unwrap());
+        assert_eq!(get_turn(&db, empty).await.unwrap().status, TurnStatus::Pending);
+        assert_eq!(status(&db, empty_at).await, "superseded");
+        let prior = prior_attempts(&db, empty, 2).await.unwrap();
+        assert_eq!(prior.len(), 1);
+        assert!(prior[0].empty && prior[0].error.is_none());
+        assert_eq!(prior[0].usage.as_ref().and_then(|u| u.output_tokens), Some(9));
+        // An answer: nothing to retry.
+        let (answered, answered_at) = ids[1];
+        assert!(!claim_retry(&db, answered).await.unwrap());
+        assert_eq!(get_turn(&db, answered).await.unwrap().status, TurnStatus::Done);
+        assert_eq!(status(&db, answered_at).await, "done");
     }
 }

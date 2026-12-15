@@ -326,7 +326,7 @@ async fn set_commands(app: &App, bot: &BotConn) -> Result<()> {
         ("prefix", "This chat's own prefixes: list, show, create"),
         ("unprefix", "Delete a prefix of this chat (its creator or an admin)"),
         ("info", "Reply: show request details"),
-        ("retry", "Reply: retry a failed answer"),
+        ("retry", "Reply: retry a failed or empty answer"),
         ("continue", "Reply: keep writing an answer that hit its long-decode budget"),
         ("stats", "Usage statistics"),
         ("usage", "Spend limits here: the chat's and yours"),

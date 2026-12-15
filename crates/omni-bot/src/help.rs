@@ -434,7 +434,7 @@ Arr!
 - **📚 Sources**: the links the answer cites; pages the model looked at but did not quote are marked `uncited`.
 - **ℹ️** a note from me, e.g. that a search was asked for but none ran.
 - **Small text at the end**: settings, tokens, cost and time, then how the platform actually served the request.{BOLD_COST}
-- **⚠️** errors, with the full original error. I retry on my own only when the error can pass by itself (overload, rate limits, server trouble, timeouts), never after a refusal, a bad request, an unknown model, a used-up balance or a rate limit of zero: tap 🔁 Retry for those. Earlier attempts are folded above.
+- **⚠️** errors, with the full original error. I retry on my own only when the error can pass by itself (overload, rate limits, server trouble, timeouts), never after a refusal, a bad request, an unknown model, a used-up balance or a rate limit of zero: tap 🔁 Retry for those. Earlier attempts are folded above. An answer the model left empty says so, with 🔁 Retry too.
 
 Everything I add is a fold or small text, so you can always tell which part is the model's answer.{ORDER} There is no stop button: once started, an answer is written to the end.
 
@@ -445,7 +445,7 @@ Long reasoning and tool calls are shortened to their latest part, with a note at
 - /full — its complete reasoning and tool calls, folded as in the answer, in as many messages as they need
 - /dump — the whole conversation up to it, as a JSON file
 - /info — request details: attempts, timings, rate limits, and the full requests as JSON
-- /retry — answer a failed message again (like the 🔁 Retry button)
+- /retry — answer a failed or empty message again (like the 🔁 Retry button)
 - /continue — keep writing an answer that stopped at its output budget (models that write long answers in parts)
 - `/m prefix$text` — continue with another model
 
@@ -471,7 +471,7 @@ Long reasoning and tool calls are shortened to their latest part, with a note at
 - **📚 Sources**：回答引用的链接；模型看过、但没有引用的网页标着 `uncited`。
 - **ℹ️** 我加的提示，例如要求了搜索、但这次没有搜索。
 - **末尾的小字**：设置、token、费用和耗时，然后是平台实际怎么处理这个请求的。{BOLD_COST}
-- **⚠️** 错误，附带完整的原始错误。只有过一会儿可能自己好的错误（过载、限流、服务器故障、超时）我才自动重试；拒答、请求有误、找不到模型、余额用完、限额为 0 的限流都不自动重试，需要时点 🔁 Retry。之前的尝试折叠在上面。
+- **⚠️** 错误，附带完整的原始错误。只有过一会儿可能自己好的错误（过载、限流、服务器故障、超时）我才自动重试；拒答、请求有误、找不到模型、余额用完、限额为 0 的限流都不自动重试，需要时点 🔁 Retry。之前的尝试折叠在上面。模型给出空回答时也会写明，同样可以点 🔁 Retry。
 
 我加的内容都在折叠块或小字里，所以总能分清哪部分是模型的回答。{ORDER}没有停止按钮：回答一旦开始，就会写完。
 
@@ -482,7 +482,7 @@ Long reasoning and tool calls are shortened to their latest part, with a note at
 - /full — 它完整的推理和工具调用，像回答里一样折叠，需要几条消息就发几条
 - /dump — 到它为止的整段对话，JSON 文件
 - /info — 请求详情：每次尝试、耗时、限流余量，以及完整请求的 JSON
-- /retry — 重新生成失败的回答（和 🔁 Retry 按钮一样）
+- /retry — 重新生成失败或空的回答（和 🔁 Retry 按钮一样）
 - /continue — 让达到输出预算而停下的回答接着写（分段写长回答的模型）
 - `/m 前缀$文字` — 换一个模型接着聊
 
